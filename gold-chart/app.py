@@ -81,8 +81,8 @@ def detail(s, tf):
     return {'years': [[int(k), round(float(v.g.corr(v.r)), 3)] for k, v in d.groupby(y) if len(v) > 60],
             'ev': [[int(i), round(v.r, 3), round(v.g, 3), round(v.nx, 3) if np.isfinite(v.nx) else None] for i, v in e.sort_index(ascending=False).iterrows()]}
 @lru_cache(8)
-def big(tf, y, n):
-    g, z = rets(GOLD, tf); w = pd.to_datetime(g.index, unit='s').year; q = g[(w == y) if y else np.ones(len(g), bool)].dropna(); q = q.loc[q.abs().sort_values(ascending=False).index[:30]]; out = []
+def big(tf, y, n, side=0):
+    g, z = rets(GOLD, tf); w = pd.to_datetime(g.index, unit='s').year; q = g[(w == y) if y else np.ones(len(g), bool)].dropna(); q = q[q * side > 0] if side else q; q = q.loc[q.abs().sort_values(ascending=False).index[:30]]; out = []
     nx = g.shift(-1)
     for t, v in q.items():
         o = []
@@ -244,6 +244,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'hours': r = hours(y)
             elif p == 'similar': r = similar(max(3600, tf), float(q.get('to', 4e9)))
             elif p == 'exam': r = exam(max(3600, tf), len(READY))
+            elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':
@@ -254,6 +255,7 @@ class H(BaseHTTPRequestHandler):
         except BrokenPipeError: pass
         except Exception as e: self.out(400, json.dumps({'error': '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
+    import chat; chat.G = globals()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
     threading.Thread(target=warm, daemon=True).start(); threading.Thread(target=newsloop, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()
