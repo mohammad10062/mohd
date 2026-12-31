@@ -98,6 +98,47 @@ def hours(y):
     f = lambda v: [len(v), round(float(v.abs().mean()), 4), round(float((v > 0).mean()), 4)]
     return {'h': {int(i): f(d[h == i]) for i in range(24) if (h == i).sum() > 50}, 'd': {int(i): f(dg[wd == i]) for i in range(5) if (wd == i).any()}}
 
+MACRO = os.path.dirname(ROOT.rstrip('/')) + '/macro'
+EV = {'NFP': ('PAYEMS', 'diff'), 'CPI': ('CPIAUCSL', 'pct'), 'CORE': ('CPILFESL', 'pct'), 'UNRATE': ('UNRATE', 'last'), 'PCE': ('PCEPILFE', 'pct'), 'PPI': ('PPIACO', 'pct'), 'RETAIL': ('RSAFS', 'pct'), 'CLAIMS': ('ICSA', 'avg'), 'FED': ('DFEDTARU', 'fed')}
+def ny(days, hh, mm): return ((pd.DatetimeIndex(days).normalize() + pd.Timedelta(hours=hh, minutes=mm)).tz_localize('America/New_York').tz_convert('UTC').tz_localize(None).astype('datetime64[ns]').astype('int64') // 10**9).to_numpy()
+def px(T):                          # gold price known at time T
+    t, a = bars(GOLD, 300); T = np.asarray(T, 'int64'); i = np.searchsorted(t, T, 'left') - 1; j = np.clip(i, 0, None); return np.where((i >= 0) & (T - t[j] <= 1800), a[j, 3], np.nan)
+def after(T):
+    T = np.asarray(T, 'int64'); fri = pd.to_datetime(T, unit='s').weekday == 4; p = px(T); return {k: 100 * (px(T + s) / p - 1) for k, s in (('m5', 300), ('h1', 3600), ('h4', 14400), ('d1', np.where(fri, 3 * DAY, DAY)))}
+@lru_cache(20)
+def releases(k):                    # publication day, first printed number, what the trend was before it
+    sid, how = EV[k]; out = []
+    if how == 'fed':
+        d = pd.read_parquet('%s/fred/parquet/%s.parquet' % (MACRO, sid)); d['o'] = pd.to_datetime(d.observation_date); d = d.dropna(subset=['value']).sort_values('o'); v = d.value.to_numpy('float64')
+        for i in np.flatnonzero(np.diff(v)) + 1:
+            q = d.o.iloc[i] - pd.Timedelta(days=1)
+            if q.year >= 2013 and (q.year, q.month) != (2020, 3): out.append((q, v[i], v[i - 1]))
+    else:
+        d = pd.read_parquet('%s/alfred/parquet/%s.parquet' % (MACRO, sid)); o = pd.to_datetime(d.observation_date).to_numpy('datetime64[D]'); a = pd.to_datetime(d.vintage_start.astype(str), errors='coerce').to_numpy('datetime64[D]')
+        e = d.vintage_end.astype(str).str[:10]; b = pd.to_datetime(e.where(e < '2200', '2200-01-01'), errors='coerce').to_numpy('datetime64[D]'); val = d.value.to_numpy('float64'); s = np.lexsort((a, o)); o, a, b, val = o[s], a[s], b[s], val[s]; seen = None
+        for v in np.unique(a[~np.isnat(a)]):
+            w = (a <= v) & (b >= v) & np.isfinite(val); x = o[w]
+            if len(x) < 6: continue
+            new = seen is not None and x[-1] > seen; seen = x[-1] if seen is None else max(seen, x[-1])
+            if not new or (v - x[-1]).astype(int) > (15 if how == 'avg' else 100): continue
+            z = val[w][-6:]; m = np.diff(z) if how == 'diff' else 100 * (z[1:] / z[:-1] - 1) if how == 'pct' else z
+            out.append((pd.Timestamp(v), m[-1], m[-4:-1].mean() if how in ('diff', 'pct') else m[-2] if how == 'last' else m[-5:-1].mean()))
+    q = pd.DataFrame(out, columns=['day', 'x', 'ref']); q['T'] = ny(q.day, *((14, 0) if how == 'fed' else (8, 30))) if len(q) else []
+    for c, v in after(q['T'].to_numpy('int64')).items(): q[c] = v
+    return q
+def events(y):
+    y = max(y, 2003); D = pd.bdate_range('%d-01-01' % y, pd.to_datetime(bars(GOLD, 300)[0][-1], unit='s').normalize()); out = []; base_ = {t: after(ny(D, *t)) for t in ((8, 30), (14, 0))}; f = lambda v: round(float(v), 4) if np.isfinite(v) else None
+    for k in EV:
+        try: q = releases(k)
+        except Exception as e: out.append({'k': k, 'err': '%s: %s' % (type(e).__name__, str(e)[:80])}); continue
+        q = q[(q.day.dt.year >= y) & q.h1.notna()]; b = base_[(14, 0) if k == 'FED' else (8, 30)]; w = ~np.isin(D.values.astype('datetime64[D]'), q.day.values.astype('datetime64[D]'))
+        g = lambda d: {'n': len(d), **{c: f(d[c].mean()) for c in ('m5', 'h1', 'h4', 'd1')}, 'up': f((d.h1 > 0).mean())} if len(d) else {'n': 0}
+        out.append({'k': k, 'n': len(q), 'r5': f(q.m5.abs().median() / np.nanmedian(np.abs(b['m5'][w]))) if len(q) else None, 'r1': f(q.h1.abs().median() / np.nanmedian(np.abs(b['h1'][w]))) if len(q) else None, 'hi': g(q[q.x > q.ref + 1e-9]), 'lo': g(q[q.x < q.ref - 1e-9])})
+    return sorted(out, key=lambda x: -(x.get('r5') or 0))
+def evlist(k, y):
+    q = releases(k); q = q[(q.day.dt.year >= y) & q.h1.notna()].iloc[::-1][:60]; f = lambda v: round(float(v), 3) if np.isfinite(v) else None
+    return [[int(v['T']), f(v.x), f(v.ref), f(v.m5), f(v.h1), f(v.d1)] for _, v in q.iterrows()]
+
 STATE = os.environ.get('STATE_DIRECTORY') or CACHE; NEWS, CAL, NERR = {}, {}, {}
 FEEDS = {'FXStreet': 'https://www.fxstreet.com/rss/news', 'investingLive': 'https://investinglive.com/feed/', 'Investing.com': 'https://www.investing.com/rss/news_11.rss', 'Fed': 'https://www.federalreserve.gov/feeds/press_monetary.xml'}
 CALURL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
@@ -163,6 +204,8 @@ class H(BaseHTTPRequestHandler):
             elif p == 'detail': r = detail(s, max(3600, tf))
             elif p == 'big': r = big(max(3600, tf), y, len(READY))
             elif p == 'hours': r = hours(y)
+            elif p == 'events': r = events(y)
+            elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':
                 a, b = float(q.get('from', 0)), float(q.get('to', 4e9)); L = sorted((v for v in list(NEWS.values()) if a <= v['t'] < b and (v['k'] or q.get('all') == '1')), key=lambda v: -v['t'])[:200]
                 now = time.time(); r = {'news': L, 'cal': sorted((v for v in list(CAL.values()) if now - 43200 < v['t'] < now + 8 * DAY and v['i'] in ('High', 'Medium')), key=lambda v: v['t']), 'err': NERR}
