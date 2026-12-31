@@ -139,6 +139,44 @@ def evlist(k, y):
     q = releases(k); q = q[(q.day.dt.year >= y) & q.h1.notna()].iloc[::-1][:60]; f = lambda v: round(float(v), 3) if np.isfinite(v) else None
     return [[int(v['T']), f(v.x), f(v.ref), f(v.m5), f(v.h1), f(v.d1)] for _, v in q.iterrows()]
 
+SIDE = ['eurusd', 'usdjpy', 'xagusd']; HOR = (1, 5, 20)
+@lru_cache(3)
+def feats(tf, ready):              # state of the market at the close of every gold bar; uses only that bar and earlier ones
+    t, a = bars(GOLD, tf); c = pd.Series(a[:, 3]); H, L = pd.Series(a[:, 1]), pd.Series(a[:, 2]); pc = c.shift(1); lc = np.log(c); w = lambda s, n: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); em = lambda s, n: s.ewm(span=n, adjust=False, min_periods=n).mean()
+    atr = w(pd.concat([H - L, (H - pc).abs(), (L - pc).abs()], axis=1).max(axis=1), 14); d = c.diff(); up, dn = w(d.clip(lower=0), 14), w(-d.clip(upper=0), 14); rsi = 100 * up / (up + dn).replace(0, np.nan)
+    m = em(c, 12) - em(c, 26); mh = (m - em(m, 9)) / atr; sd = c.rolling(20).std(); e50, e200 = em(c, 50), em(c, 200); vol = lc.diff().rolling(100).std(); F = {'rsi': rsi / 15, 'macd': mh * 2, 'bb': (c - c.rolling(20).mean()) / sd.replace(0, np.nan), 'e50': (c - e50) / atr / 3, 'e200': (c - e200) / atr / 6, 'r5': lc.diff(5) / vol / 5 ** .5, 'r20': lc.diff(20) / vol / 20 ** .5, 'atr': np.log(atr / atr.rolling(100).mean()) * 2}
+    for s in SIDE:
+        if s in READY:
+            tt, aa = bars(s, tf); i = np.searchsorted(tt, t, 'right') - 1; j = np.clip(i, 0, None); x = pd.Series(np.where((i >= 0) & (t - tt[j] < 5 * tf), np.log(aa[j, 3]), np.nan)); F[s] = x.diff(5) / x.diff().rolling(100).std().replace(0, np.nan) / 5 ** .5
+    X = pd.DataFrame(F).clip(-4, 4); Y = np.column_stack([100 * (lc.shift(-k) - lc) for k in HOR]); return t, X.to_numpy('float32'), list(F), Y, {'rsi': rsi, 'e50': c / e50 - 1, 'e200': c / e200 - 1, 'macd': mh, 'bb': F['bb'], 'atr': 100 * atr / c}
+def near(X, ok, i, k, n):          # n most similar earlier bars, at least k bars apart and with a finished outcome
+    e = i - k
+    if e < 500: return np.array([], int)
+    d = ((X[:e] - X[i]) ** 2).sum(1); d[~ok[:e]] = np.inf; out, used = [], set(); m = min(e - 1, n * 25)
+    q = np.argpartition(d, m)[:m]
+    for j in q[np.argsort(d[q])]:
+        b = int(j) // k
+        if np.isfinite(d[j]) and not ({b - 1, b, b + 1} & used): used.add(b); out.append(int(j))
+        if len(out) == n: break
+    return np.array(out, int)
+def start(t): return t >= 1199145600                    # 2008 on; earlier minutes are too thin
+def similar(tf, to):
+    t, X, N, Y, S = feats(tf, len(READY)); ok = np.isfinite(X).all(1) & start(t); w = np.flatnonzero(ok & (t < to))
+    if not len(w): raise ValueError('no data')
+    i = int(w[-1]); f = lambda v: round(float(v), 4) if np.isfinite(v) else None; R = []
+    for h, k in enumerate(HOR):
+        j = near(X, ok, i, k, 100); y = Y[j, h]; b = Y[:max(0, i - k)][ok[:max(0, i - k)], h]
+        R.append({'k': k, 'n': len(y), 'up': f((y > 0).mean()) if len(y) else None, 'med': f(np.median(y)) if len(y) else None, 'lo': f(np.percentile(y, 10)) if len(y) else None, 'hi': f(np.percentile(y, 90)) if len(y) else None, 'base': f((b > 0).mean()) if len(b) else None, 'real': f(Y[i, h])})
+    j = near(X, ok, i, 5, 12); return {'t': int(t[i]), 'p': f(bars(GOLD, tf)[1][i, 3]), 's': {k: f(v.iloc[i]) for k, v in S.items()}, 'side': [s for s in SIDE if s in N], 'r': R, 'ex': [[int(t[x]), f(Y[x, 1])] for x in j]}
+@lru_cache(6)
+def exam(tf, ready):               # would this method have been right in the last years, seeing only the past each time?
+    t, X, N, Y, S = feats(tf, ready); ok = np.isfinite(X).all(1) & start(t); w = np.flatnonzero(ok & np.isfinite(Y[:, 1]) & (t >= 1577836800)); w = np.unique(w[np.linspace(0, len(w) - 1, min(400, len(w))).astype(int)]) if len(w) else w; hit = base = n = 0
+    for i in w:
+        j = near(X, ok, int(i), 5, 60)
+        if len(j) < 40 or Y[i, 1] == 0: continue
+        up = Y[i, 1] > 0; hit += ((Y[j, 1] > 0).mean() > .5) == up; base += up; n += 1
+    return {'n': n, 'hit': round(hit / n, 4) if n else None, 'base': round(base / n, 4) if n else None}
+
 STATE = os.environ.get('STATE_DIRECTORY') or CACHE; NEWS, CAL, NERR = {}, {}, {}
 FEEDS = {'FXStreet': 'https://www.fxstreet.com/rss/news', 'investingLive': 'https://investinglive.com/feed/', 'Investing.com': 'https://www.investing.com/rss/news_11.rss', 'Fed': 'https://www.federalreserve.gov/feeds/press_monetary.xml'}
 CALURL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
@@ -204,6 +242,8 @@ class H(BaseHTTPRequestHandler):
             elif p == 'detail': r = detail(s, max(3600, tf))
             elif p == 'big': r = big(max(3600, tf), y, len(READY))
             elif p == 'hours': r = hours(y)
+            elif p == 'similar': r = similar(max(3600, tf), float(q.get('to', 4e9)))
+            elif p == 'exam': r = exam(max(3600, tf), len(READY))
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':
