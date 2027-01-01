@@ -4,7 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
-import live, strat, news
+import live, strat, news, pivots, market
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -242,7 +242,7 @@ def trim():                         # give freed memory back to the system
     except Exception: pass
 def warm():
     for s in [GOLD] + [x for x in SYMS if x != GOLD]:
-        try: base(s); READY.add(s); trim()
+        try: market.snap(s, *base(s)); READY.add(s); trim()
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 class H(BaseHTTPRequestHandler):
@@ -261,6 +261,8 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path.rsplit('/', 1)[-1]
         try:
             if p in ('', 'index.html'): return self.out(200, open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
+            if p == 'market.js': return self.out(200, open(HERE + '/market.js', 'rb').read(), 'text/javascript; charset=utf-8')
+            if p == 'market': return self.out(200, json.dumps(market.page(q.get('tf', 'D'))).encode(), 'application/json')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
             if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY, *((604800, 2592000) if p == 'bars' else ())): raise ValueError('bad input')
             if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': ERR}
@@ -274,6 +276,9 @@ class H(BaseHTTPRequestHandler):
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
             elif p == 'report': r = {'x': news.report()}
             elif p == 'live': r = live.state()
+            elif p == 'symbol': r = market.symbol(s)
+            elif p == 'corr': r = market.corr(s, int(q.get('n', 90)))
+            elif p == 'calc': r = pivots.get(q)
             elif p == 'allpiv': r = live.allpiv(pk(q)[0], float(q.get('at', 0)))
             elif p == 'pivots': r = live.pivots(*pk(q), float(q.get('to', 4e9)))
             elif p == 'strat':
@@ -291,7 +296,7 @@ class H(BaseHTTPRequestHandler):
         except BrokenPipeError: pass
         except Exception as e: self.out(400, json.dumps({'error': '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = live.G = strat.G = news.G = globals(); globals()['chat'] = chat
+    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = globals(); globals()['chat'] = chat
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
     threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, news.translator)]
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()

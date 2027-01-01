@@ -12,7 +12,7 @@ def poll():
     if last and abs(p / last[1] - 1) > .05 and time.time() - last[0] < 600: raise ValueError('jump')
     if time.time() - t < 300 and (not last or t > last[0]): SPOT.append((t, p)); del SPOT[:-20000]; return True
 def intraday(s):                    # minutes after the last stored day, from the same source as the stored data
-    t, _ = G['base'](s); day = time.strftime('%Y-%m-%d', time.gmtime(t[-1] + 300)); work = tempfile.mkdtemp(dir=G['CACHE'])
+    t = G['market'].SNAP[s]['m'][0]; day = time.strftime('%Y-%m-%d', time.gmtime(t[-1] + 300)); work = tempfile.mkdtemp(dir=G['CACHE'])
     try:
         subprocess.run(['dukascopy-node', '-i', s, '-from', day, '-t', 'm1', '-p', 'bid', '-f', 'csv', '-v', '-bs', '5', '-bp', '1000', '-dir', work], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240, check=True)
         f = glob.glob(work + '/*.csv'); R = list(csv.DictReader(open(f[0]))) if f else []
@@ -28,21 +28,21 @@ def tip(t, a, tf):                  # put the live price on the end of the bars
     return np.concatenate([t, g]), np.concatenate([a, b])
 def price(): return SPOT[-1] if SPOT and time.time() - SPOT[-1][0] < 600 else None
 KINDS = ('classic', 'fib', 'cam', 'wood'); SEC = {'15m': 900, '30m': 1800, '1h': 3600, '4h': 14400}; PERS = (*SEC, 'D', 'W', 'M', 'Y')
-KN = {'classic': 'فلور (کلاسیک)', 'fib': 'فیبوناچی', 'cam': 'کاماریلا', 'wood': 'وودی'}; PN = {'15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', 'D': 'روزانه', 'W': 'هفتگی', 'M': 'ماهانه', 'Y': 'سالانه'}
+KN = {'classic': 'فلور (کلاسیک)', 'fib': 'فیبوناچی', 'cam': 'کاماریلا', 'wood': 'وودی', 'demark': 'دیمارک'}; PN = {'15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', 'D': 'روزانه', 'W': 'هفتگی', 'M': 'ماهانه', 'Y': 'سالانه'}
 def levels(h, l, c, kind='classic'):  # S3 S2 S1 P R1 R2 R3, from the finished period before
     p = (h + l + 2 * c) / 4 if kind == 'wood' else (h + l + c) / 3; r = h - l
     if kind == 'fib': return np.array([p - r, p - .618 * r, p - .382 * r, p, p + .382 * r, p + .618 * r, p + r])
     if kind == 'cam': return np.array([c - r * 1.1 / 4, c - r * 1.1 / 6, c - r * 1.1 / 12, p, c + r * 1.1 / 12, c + r * 1.1 / 6, c + r * 1.1 / 4])
     return np.array([l - 2 * (h - p), p - r, 2 * p - h, p, 2 * p - l, p + r, h + 2 * (p - l)])
-def span(t, per):                   # start and end of the period that holds each moment; a day starts at 22:00 UTC
+def span(t, per, wk=True):                   # start and end of the period that holds each moment; a day starts at 22:00 UTC
     t = np.asarray(t, 'int64')
     if per in SEC: s = t // SEC[per] * SEC[per]; return s, s + SEC[per]
-    d = (t + 7200) // DAY; wd = (d + 3) % 7; d = np.where(wd >= 5, d + 7 - wd, d)          # the weekend belongs to Monday
+    d = (t + 7200) // DAY; wd = (d + 3) % 7; d = np.where((wd >= 5) & wk, d + 7 - wd, d)          # the weekend belongs to Monday
     if per == 'D': return d * DAY - 7200, (d + 1) * DAY - 7200
     if per == 'W': w = (d + 3) // 7 * 7 - 3; return w * DAY - 7200, (w + 7) * DAY - 7200
     m = d.astype('datetime64[D]').astype('datetime64[%s]' % per); f = lambda x: x.astype('datetime64[D]').astype('int64') * DAY - 7200; return f(m), f(m + 1)
-def cut(t, a, per):                 # bars of one period size
-    s, e = span(t, per); i = np.flatnonzero(np.r_[True, s[1:] != s[:-1]]); j = np.r_[i[1:], len(t)]
+def cut(t, a, per, wk=True):                 # bars of one period size
+    s, e = span(t, per, wk); i = np.flatnonzero(np.r_[True, s[1:] != s[:-1]]); j = np.r_[i[1:], len(t)]
     return s[i], e[i], np.column_stack([a[i, 0], np.maximum.reduceat(a[:, 1], i), np.minimum.reduceat(a[:, 2], i), a[j - 1, 3]]), i, j
 def series(per, to=4e9):
     if per in SEC: t, a = tip(*G['bars']('xauusd', 300), 300); k = int(np.searchsorted(t, to)); w = slice(max(0, k - 400 * SEC[per] // 300 - 600), k + 1); t, a = t[w], a[w]
@@ -81,11 +81,11 @@ def check():
     if p and 'p' in MEM:
         a, b = MEM['p'], p[1]; lo, hi = min(a, b), max(a, b)
         for x in list(ALERTS):
-            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): ALERTS.remove(x); fire('طلا %s %.2f رفت. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], b))
+            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): ALERTS.remove(x); fire('طلا %s %.2f رفت%s. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', b))
         for x in [x for x in ALERTS if x['k'] == 'pivot' and a != b]:
-            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, _, L, _ = today(kind, per); m = MEM.setdefault('hit%s%s' % (kind, per), [0, set()])
+            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, L = G['pivots'].gold(kind, per); m = MEM.setdefault('hit%s%s' % (kind, per), [0, set()])
             if m[0] != d: m[0] = d; m[1] = set()
-            for n, v in zip(NM, L):
+            for n, v in L:
                 if lo < v <= hi and n not in m[1]: m[1].add(n); fire('طلا به %s پیوت %s %s (%.2f) رسید، %s. قیمت الان: %.2f' % (n, KN[kind], PN[per], v, 'از پایین' if b > a else 'از بالا', b))
     if p: MEM['p'] = p[1]
     h = int(now // 3600)
@@ -96,6 +96,7 @@ def check():
             if r[-1] > 70 >= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
         MEM['h'] = h
     G['news'].alerts(K, fire)
+    if 'pvsend' in K: G['pivots'].auto()
     if 'news' in K:
         S = MEM.setdefault('news', set())
         for k, v in list(G['CAL'].items()):
@@ -105,15 +106,19 @@ def edit(j):
         k = j.get('k')
         if j.get('del') is not None: ALERTS[:] = [x for x in ALERTS if x['id'] != j['del']]
         elif k == 'test': return tg('سلام! هشدارهای طلا وصل است.')
-        elif k in ('above', 'below', 'pivot', 'rsi', 'news', 'brk', 'report') and len(ALERTS) < 50:
+        elif k == 'say':
+            if not tg(str(j.get('x', ''))[:3500] or '-'): raise ValueError('تلگرام وصل نیست')
+            return True
+        elif k == 'sendpv': G['pivots'].send(j); return True
+        elif k in ('above', 'below', 'pivot', 'pvsend', 'rsi', 'news', 'brk', 'report') and len(ALERTS) < 50:
             x = {'id': int(time.time() * 1000), 'k': k}
             if k in ('above', 'below'):
-                x['v'] = float(j['v']); p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
+                x['v'] = float(j['v']); x['n'] = re.sub(r'[^\w\s()‌]', '', str(j.get('n', '')))[:50]; p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
                 if not p[1] * .3 < x['v'] < p[1] * 3: raise ValueError('قیمت درست نیست')
                 if (k == 'above') == (x['v'] <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
-            elif k == 'pivot':
-                if j.get('kind') not in KINDS or j.get('per') not in PERS: raise ValueError('bad input')
-                x.update(kind=j['kind'], per=j['per'])
+            elif k in ('pivot', 'pvsend'):
+                if j.get('kind') not in (G['pivots'].METH + ['all'] * (k == 'pvsend')) or j.get('per') not in PERS: raise ValueError('bad input')
+                x.update(kind=j['kind'], per=j['per'], **({'last': int(span(int(time.time()), j['per'])[0])} if k == 'pvsend' else {}))
                 if any(a['k'] == k and (a.get('kind', 'classic'), a.get('per', 'D')) == (x['kind'], x['per']) for a in ALERTS): return True
             elif any(a['k'] == k for a in ALERTS): return True
             ALERTS.append(x)
@@ -131,8 +136,10 @@ def loop():
         time.sleep(20)
 def loop2():
     while True:
-        for s in LIVE:
-            if s in G['READY']:
+        t0 = time.time(); idle = t0 - G['market'].WANT[0] >= 1800
+        for s in LIVE + [x for x in G['SYMS'] if x not in LIVE]:
+            M = G['market']
+            if s in G['READY'] and (s in LIVE or time.time() - M.WANT[0] < 1800):      # the other symbols only while the market page is in use
                 try: intraday(s); LERR.pop('intraday', None)
                 except Exception as e: LERR['intraday'] = '%s: %s' % (type(e).__name__, str(e)[:80])
-        time.sleep(600 if len(G['READY']) >= 4 else 20)
+        while time.time() - t0 < (600 if len(G['READY']) >= 4 else 20) and not (idle and G['market'].WANT[0] > t0): time.sleep(5)      # start at once when the page is opened
