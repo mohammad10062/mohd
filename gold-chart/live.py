@@ -298,6 +298,9 @@ def make(j):                        # check a new alert and keep only known fiel
     else: raise ValueError('bad input')
     return x
 def edit(j, u=OWNER):
+    if j.get('k') in ('testall', 'testone'):      # outside the lock: several messages take a few seconds
+        if time.time() - u.mem.get('testall', 0) < (10 if u.own or j['k'] == 'testone' else 60): raise ValueError('کمی صبر کن و دوباره بزن')
+        X = list(u.a) if j['k'] == 'testall' else [make({**(j.get('o') or {}), 'id': 0})]; u.mem['testall'] = time.time(); return G['digest'].test(u, X)
     if str(j.get('k')).startswith('tr.'): return G['trade'].act(j, u, u.k)
     with LK:
         k = j.get('k'); A = u.a

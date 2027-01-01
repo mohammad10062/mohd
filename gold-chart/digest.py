@@ -76,3 +76,38 @@ def auto(u):
             q, x['last'] = x['last'], c; m = text(x, u, q, c)
             if m: u.fire(m)
             else: live.store()
+# ---------- a test of what the person has set up, made from the prices and news of this moment ----------
+def sample(x, u):
+    k = x['k']; now = time.time(); p = live.price(); pn = p[1] if p else live.MEM.get('p') or float(G['bars']('xauusd', 300)[1][-1, 3]); q = 'قیمت الان: %.2f' % pn
+    if k == 'digest': return text(x, u)
+    if k == 'report': return G['news'].report()
+    if k == 'pvsend': return G['pivots'].message({'s': 'xauusd', 'per': x['per'], 'kind': x['kind']})
+    if k == 'ev':
+        E = {}
+        for z, v in list(G['CAL'].items()):
+            if (v['i'] == 'High' or (v['i'] == 'Medium' and x['imp'] == 'M')) and (x['all'] or v['c'] == 'USD'): E.setdefault(v['t'], []).append((z, v))
+        past, nx = [t for t in E if t < now - 300], [t for t in E if t > now]; o = []
+        if past and any(m == 'a' or m.isdigit() for m in x['at']): t = max(past); e = min(now, t + 3600); o.append('آخرین خبر این نوع، %s:\n' % pd.to_datetime(t + 14400, unit='s').strftime('%m-%d %H:%M') + G['econ'].text(t, E[t], 60, e).replace('%d دقیقه بعد' % round((e - t) / 60), 'تا ۱ ساعت بعد'))
+        if nx: t = min(nx); o.append('خبر بعدی، %s دبی:\n' % pd.to_datetime(t + 14400, unit='s').strftime('%m-%d %H:%M') + '\n'.join(G['econ'].line(z, v, False) for z, v in E[t]))
+        return '\n\n'.join(o) or 'در تقویم این هفته خبری از این نوع نیست؛ با خبر بعدی پیام می‌آید.'
+    if k == 'brk':
+        N = [v for v in list(G['NEWS'].values()) if x.get('sc') == 'all' or (v['k'] if x.get('sc') == 'gold' else v['s'] == 'Fed' or G['news'].HOT.search(v['x']))]; N = sorted(N, key=lambda v: -v['t'])[:5]
+        return 'آخرین تیترها:\n' + '\n'.join('• ' + G['news'].name(v) for v in N) if N else 'هنوز تیتری از این نوع نیامده.'
+    if k == 'pivot':
+        L = [z for z in live.level(x['kind'], x['per'])[1] if not x.get('lv') or z[0] in x['lv']]; n, v = min(L, key=lambda z: abs(z[1] - pn)); return '%s\nمثال: طلا به %s (%.2f) رسید. الان %.1f دلار فاصله دارد. %s' % (live.label(x), n, v, abs(v - pn), q)
+    if k == 'rsi': c = live.closes(x.get('tf', '1h'))[1]; return '%s\nRSI الان %.0f است. %s' % (live.label(x), live.rsi(c[-400:])[-1], q)
+    if k == 'vola': c = G['market'].volat('xauusd')['cur']; return '%s\nآخرین ساعت: %.1f دلار%s. %s' % (live.label(x), c[2], '، %.1f برابر معمول' % (c[1] / c[3]) if c[3] else '', q)
+    if k in ('above', 'below'): return '%s\nالان %.1f دلار فاصله دارد. %s' % (live.label(x), abs(x['v'] - pn), q)
+    return '%s\n%s' % (live.label(x), q)
+def test(u, X):                     # returns how many messages really went out
+    X = [x for x in X if x['k'] not in ('off', 'quiet')]
+    if not X: raise ValueError('هشدار روشنی برای امتحان نیست')
+    M, short = [], []; live.TICK.clear()
+    for x in X:
+        try: m = sample(x, u)
+        except Exception as e: print('TEST', x['k'], type(e).__name__, str(e)[:80], flush=True); m = '%s\nنمونه ساخته نشد؛ کمی بعد دوباره امتحان کن.' % live.label(x)
+        (M if x['k'] in ('digest', 'report', 'pvsend', 'ev', 'brk') else short).append(m or live.label(x))
+    if short: M.append('\n\n'.join(short))
+    n = sum(bool(u.send(('🧪 آزمایشی %d از %d\n\n%s' % (i + 1, len(M), m))[:4000])) for i, m in enumerate(M))
+    if not n: raise ValueError('به تلگرام نرفت. وصل بودن تلگرام را ببین')
+    return n
