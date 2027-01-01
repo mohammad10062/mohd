@@ -298,5 +298,5 @@ class H(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = globals(); globals()['chat'] = chat
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
-    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, news.translator)]
+    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator)]
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()
