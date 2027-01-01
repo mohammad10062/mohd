@@ -190,6 +190,8 @@ def tickcloses(tf):
 def label(x):                       # one line that says what an alert does
     k, every = x['k'], '، هر بار' if x.get('rep') else ''
     if k in ('above', 'below'): return 'طلا %s %g%s%s' % ('بالای' if k == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', every)
+    if k == 'off': return label(x['o'])
+    if k == 'digest': return G['digest'].label(x)
     if k == 'step': return 'هر %g دلار تغییر قیمت طلا' % x['v']
     if k == 'vola': return 'این ساعت طلا %g برابر معمول نوسان کند' % x['v']
     if k == 'move': return 'حرکت %g٪ یا بیشتر در %s' % (x['v'], {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']])
@@ -246,6 +248,7 @@ def checkone(u, now, p, ev):
                 if (v['i'] == 'High' or (v['i'] == 'Medium' and x.get('imp') == 'M')) and (x.get('all') or v['c'] == 'USD') and 0 < v['t'] - now <= x.get('m', 15) * 60 and z not in S: S.add(z); fire('%d دقیقه تا خبر %s%s: %s%s' % (max(1, round((v['t'] - now) / 60)), 'خیلی مهم' if v['i'] == 'High' else 'مهم', ' آمریکا' if v['c'] == 'USD' else ' ' + v['c'], G['news'].calfa(v['x']) or v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
     G['news'].alerts(u)
     if any(x['k'] == 'pvsend' for x in u.a): G['pivots'].auto(u)
+    if any(x['k'] == 'digest' for x in u.a): G['digest'].auto(u)
     if any(x['k'] == 'sig' for x in u.a): G['lib'].alerts(u)
 def num(v, lo, hi):
     v = float(v)
@@ -259,6 +262,7 @@ def make(j):                        # check a new alert and keep only known fiel
         if not rep and (k == 'above') == (v <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
         x.update(v=v, **({'n': n} if n else {}), **rep)
     elif k == 'step': x['v'] = num(j['v'], 1, 1000)
+    elif k == 'digest': x.update(G['digest'].check(j)); x['last'] = int(span(int(time.time()), j['per'])[0])
     elif k == 'vola': x['v'] = num(j['v'], 1.2, 10)
     elif k == 'move':
         x['v'] = num(j['v'], .05, 20); x['m'] = int(j['m'])
@@ -296,18 +300,23 @@ def edit(j, u=OWNER):
         k = j.get('k'); A = u.a
         if j.get('del') is not None: A[:] = [x for x in A if x['id'] != j['del']]
         elif k == 'person' and u.own: person(j); return True
-        elif k in ('test', 'say', 'sendpv'):
+        elif k == 'toggle':            # switch one alert off and on without losing its settings
+            i = next((i for i, z in enumerate(A) if z['id'] == j.get('id')), None)
+            if i is not None: z = A[i]; A[i] = {'id': z['id'], **make(z['o'])} if z['k'] == 'off' else {'id': z['id'], 'k': 'off', 'o': {m: n for m, n in z.items() if m != 'id'}}
+        elif k in ('test', 'say', 'sendpv', 'digsend'):
             if not u.own:           # visitors: one message every 5 seconds, 30 an hour, only to themselves
                 q = u.mem.setdefault('rate', []); now = time.time(); q[:] = [t for t in q if t > now - 3600]
                 if len(q) >= 30 or (q and now - q[-1] < 5): raise ValueError('کمی صبر کن و دوباره بزن')
                 q.append(now)
-            x = 'سلام! هشدارهای طلا وصل است.' if k == 'test' else G['pivots'].message(j) if k == 'sendpv' else str(j.get('x', ''))[:3500] or '-'
+            x = 'سلام! هشدارهای طلا وصل است.' if k == 'test' else G['pivots'].message(j) if k == 'sendpv' else G['digest'].text(G['digest'].check(j), u) if k == 'digsend' else str(j.get('x', ''))[:3500] or '-'
             if not u.send(x): raise ValueError('به تلگرام نرفت. وصل بودن تلگرام را در صفحهٔ هشدار ببین')
             return True
         else:
             x = make(j)
+            i = next((i for i, z in enumerate(A) if z['id'] == j.get('edit')), None) if j.get('edit') else None
+            if i is not None: [u.mem.pop(m, None) for m in list(u.mem) if isinstance(m, tuple) and m[-1] == A[i]['id']]; A[i] = {'id': A[i]['id'], **x}; store(); return True
             if k in ('quiet', 'report', 'brk'): A[:] = [z for z in A if z['k'] != k]           # only one of these at a time
-            if any(label(z) == label(x) for z in A): return True
+            if any(label(z) == label(x) and z['k'] != 'off' for z in A): return True
             if len(A) >= (50 if u.own else 20): raise ValueError('تعداد هشدارها پر است؛ اول یکی را پاک کن')
             A.append({'id': max([int(time.time() * 1000)] + [z['id'] + 1 for z in A]), **x})
         store(); return True

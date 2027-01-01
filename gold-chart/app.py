@@ -4,7 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
-import live, strat, news, pivots, market, lib, trade
+import live, strat, news, pivots, market, lib, trade, digest
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -246,7 +246,7 @@ def warm():
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 GATE = threading.BoundedSemaphore(4)      # visitors share at most four requests at a time
-OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report', 'lib', 'panels.js', 'trade.js', 'trade', 'sim', 'audit', 'volat'}
+OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report', 'lib', 'panels.js', 'trade.js', 'trade', 'sim', 'audit', 'volat', 'digest'}
 FILES = {}
 class H(BaseHTTPRequestHandler):
     pub, timeout = False, 40
@@ -318,6 +318,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'lib':
                 if q.get('f') not in lib.TF: raise ValueError('bad input')
                 r = lib.table(q['f'], q.get('trend') == '1')
+            elif p == 'digest': k = live.bykey(self.headers.get('X-Key', '')) if self.pub else None; r = {'x': digest.text(digest.check({**q, 'it': q.get('it', '').split(',')}), live.user(k) if k else live.OWNER) or 'الان چیزی برای نمایش نیست.'}
             elif p == 'volat': r = market.volat(s, *(int(q.get(k, v)) for k, v in (('nh', 30), ('nd', 90), ('nm', 12))), q.get('ses', ''), int(q.get('wd', -1)))
             elif p == 'trade': r = trade.view(live.bykey(self.headers.get('X-Key', '')) if self.pub else None)
             elif p == 'sim': r = trade.sim(q)
@@ -333,7 +334,7 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
         except Exception as e: self.out(400, json.dumps({'error': 'این بخش الان جواب نداد' if self.pub and not isinstance(e, ValueError) else '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = lib.G = trade.G = globals(); globals()['chat'] = chat
+    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = lib.G = trade.G = digest.G = globals(); globals()['chat'] = chat
     live.load()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
     threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator, lib.warm, trade.warm)]
