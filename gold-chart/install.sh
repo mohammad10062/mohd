@@ -31,3 +31,4 @@ tailscale serve --bg --https=8490 http://127.0.0.1:8490 >/dev/null
 sleep 8; curl -s --compressed http://127.0.0.1:8490/status | cut -c1-90; echo
 journalctl -u gold-chart -n 5 --no-pager -o cat
 echo "SITE: https://$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))'):8490/"
+curl -s -m 25 -A Mozilla/5.0 https://api.bls.gov/publicAPI/v1/timeseries/data/LNS14000000 | grep -q REQUEST_SUCCEEDED && echo "ADAD KHABAR: OK" || echo "ADAD KHABAR: VASL NASHOD"

@@ -3,20 +3,27 @@ import time
 import numpy as np, pandas as pd
 import live
 G = {}; DAY = 86400; EVERY = ('15m', '30m', '1h', '4h', 'D', 'W')
-IT = {'px': 'قیمت و کندل تازه', **{'pv:' + p: 'پیوت ' + live.PN[p] for p in ('15m', '30m', '1h', '4h', 'D', 'W', 'M', 'Y')}, 'near': 'نزدیک‌ترین سطح‌ها', 'rsi': 'RSI', 'tr': 'روند', 'vol': 'نوسان', 'mkt': 'دلار، نقره و بورس', 'cal': 'خبرهای پیش رو', 'hl': 'تیترهای تازه', 'acc': 'حساب تمرینی'}
+IT = {'px': 'قیمت و کندل تازه', 'chgs': 'تغییر طلا', 'gram': 'طلای گرمی', 'mkt': 'دلار، نقره و بورس', 'fx': 'یورو، پوند و ین', 'oil': 'نفت و بیت‌کوین', **{'pv:' + p: 'پیوت ' + live.PN[p] for p in ('15m', '30m', '1h', '4h', 'D', 'W', 'M', 'Y')}, 'near': 'نزدیک‌ترین سطح‌ها', 'rsi': 'RSI', 'tr': 'روند', 'vol': 'نوسان', 'res': 'نتیجهٔ خبرها و واکنش طلا', 'cal': 'خبرهای پیش رو', 'hl': 'تیترهای تازه', 'acc': 'حساب تمرینی'}
 TFN = {'15m': '۱۵ دقیقه', '1h': '۱ ساعت', '4h': '۴ ساعت', 'D': 'روزانه'}
+SYM = {'mkt': [('شاخص دلار', 'dollaridxusd'), ('نقره', 'xagusd'), ('S&P 500', 'usa500idxusd')], 'fx': [('یورو', 'eurusd'), ('پوند', 'gbpusd'), ('دلار به ین', 'usdjpy')], 'oil': [('نفت برنت', 'brentcmdusd'), ('بیت‌کوین', 'btcusd')]}
+def need():                         # symbols that somebody's message shows, so their prices are kept fresh
+    A = [x for L in [live.ALERTS] + [v.get('a', []) for v in list(live.SUBS.values()) if v.get('ok')] for x in list(L) if x['k'] == 'digest']; return {s for x in A for i in x['it'] if i in SYM for _, s in SYM[i]}
 def check(j):
     it = [i for i in IT if i in (j.get('it') or [])]
     if not it: raise ValueError('دست‌کم یک چیز انتخاب کن')
     if j.get('per') not in EVERY or j.get('kind', 'classic') not in ('classic', 'wood', 'cam', 'fib'): raise ValueError('bad input')
-    return {'per': j['per'], 'kind': j.get('kind', 'classic'), 'it': it, 'chg': int(bool(j.get('chg', 1)))}
+    at = sorted({int(h) for h in j.get('at') or [] if str(h).isdigit() and int(h) < 24})
+    if j.get('mode') == 'clock' and not at: raise ValueError('دست‌کم یک ساعت انتخاب کن')
+    return {**({'at': at} if j.get('mode') == 'clock' else {}), 'mode': 'clock' if j.get('mode') == 'clock' else 'bar', 'per': j['per'], 'kind': j.get('kind', 'classic'), 'it': it, 'chg': int(bool(j.get('chg', 1)))}
 def label(x):
-    pv = [live.PN[i[3:]] for i in x['it'] if i[:3] == 'pv:']; L = [IT[i] for i in x['it'] if i[:3] != 'pv:']; return 'با هر کندل %s: %s' % (live.PN[x['per']], '، '.join((['پیوت ' + ' و '.join(pv) + ' (' + live.KN[x['kind']].split(' ')[0] + ')'] if pv else []) + L))
+    pv = [live.PN[i[3:]] for i in x['it'] if i[:3] == 'pv:']; L = [IT[i] for i in x['it'] if i[:3] != 'pv:']; L = L[:3] + ['%d چیز دیگر' % (len(L) - 3)] if len(L) > 4 else L; return '%s: %s' % ('هر روز ساعت ' + '، '.join(map(str, x['at'])) if x.get('at') else 'بعد از هر کندل ' + live.PN[x['per']], '، '.join((['پیوت ' + ' و '.join(pv) + ' (' + live.KN[x['kind']].split(' ')[0] + ')'] if pv else []) + L))
 def text(x, u=None, last=None, c=None):      # last: start of the candle at the message before; None shows everything
-    it, kind, per = x['it'], x['kind'], x['per']; now = time.time(); p = live.price(); L = []; M = G['market']; sg = lambda v: '%+.2f%%' % v
+    it, kind, per = x['it'], x['kind'], 'D' if x.get('at') else x['per']; now = time.time(); p = live.price(); L = []; M = G['market']; sg = lambda v: '%+.2f%%' % v
     pn = p[1] if p else live.MEM.get('p') or float(G['bars']('xauusd', 300)[1][-1, 3]); add = lambda *q: L.extend(['', *q])
     def px():
-        s, e, a = live.series(per); w = e <= (c or now) + 60; s, a = s[w], a[w]; o, h, l, z = a[-1]; add('کندل %s: باز %.2f، بسته %.2f (%s)' % (live.PN[per], o, z, sg(100 * (z / o - 1))), 'بالا %.2f، پایین %.2f' % (h, l))
+        s, e, a = live.series(per); w = e <= (c or now) + 60
+        if not x.get('at'): s, a = s[w], a[w]
+        o, h, l, z = a[-1]; add(('روز جاری: باز %.2f، الان %.2f (%s)' if x.get('at') else 'کندل ' + live.PN[per] + ': باز %.2f، بسته %.2f (%s)') % (o, z, sg(100 * (z / o - 1))), 'بالا %.2f، پایین %.2f' % (h, l))
     def pv(q):
         if last is not None and x['chg'] and int(live.span(int(now), q)[0]) == int(live.span(int(last), q)[0]): return        # this pivot has not changed since the last message
         V = live.today(kind, q)[2]; add('پیوت %s %s: %.2f' % (live.KN[kind].split(' ')[0], live.PN[q], V[3]), '🔴 مقاومت: %.2f / %.2f / %.2f' % tuple(V[4:]), '🟢 حمایت: %.2f / %.2f / %.2f' % tuple(V[2::-1]))
@@ -28,12 +35,19 @@ def text(x, u=None, last=None, c=None):      # last: start of the candle at the 
         f = lambda s: '—' if s is None else 'بالا' if s >= 20 else 'پایین' if s <= -20 else 'بی‌طرف'
         add('اندیکاتورها: ' + '، '.join('%s %s' % (TFN[q], f(M.rate(M.osc(M.bars('xauusd', q)[1]))['s'])) for q in TFN))
     def vol(): d = M.volat('xauusd')['day']; add('نوسان امروز: %.2f%% از %.2f%% معمول (%.0f٪)' % (d[0], d[1], 100 * d[0] / d[1]))
-    def mkt():
-        q = [(n, s) for n, s in (('شاخص دلار', 'dollaridxusd'), ('نقره', 'xagusd'), ('یورو', 'eurusd'), ('S&P 500', 'usa500idxusd')) if s in M.SNAP]; R = []
-        for n, s in q:
-            pr, t, w = M.perf(s)
-            if w.get('1D') is not None: R.append('%s %s%s' % (n, sg(w['1D']), '' if now - t < 7200 else ' (قدیمی)'))
-        if R: add('۲۴ ساعت: ' + '، '.join(R))
+    def rates(i):
+        R = []
+        for n, s in SYM[i]:
+            if s not in M.SNAP: continue
+            pr, t, w = M.perf(s); R.append('%s: %s%s%s' % (n, ('%.5g' % pr) if pr < 1000 else '%.0f' % pr, ' (%s)' % sg(w['1D']) if w.get('1D') is not None else '', '' if now - t < 7200 else ' — آخرین قیمت'))
+        if R: add(*R)
+    def chgs():
+        w = M.perf('xauusd')[2]; add('تغییر طلا: ' + '، '.join('%s %s' % (n, sg(w[q])) for n, q in (('۱ ساعت', '1h'), ('۴ ساعت', '4h'), ('۱ روز', '1D'), ('۱ هفته', '1W'), ('۱ ماه', '1M')) if w.get(q) is not None))
+    def gram():                       # the dirham is fixed at 3.6725 to the dollar
+        g = pn / 31.1034768; add('هر گرم طلا (ارزش جهانی، بدون اجرت):', *['عیار %d: %.2f دلار، %.2f درهم' % (k, g * k / 24, g * k / 24 * 3.6725) for k in (24, 22, 21, 18)])
+    def res():
+        E = G['econ'].recent(24 if last is None else max(1, min(72, (now - last) / 3600)))
+        if E: add('چه آمد و چه شد:', *E)
     def cal():
         E = sorted((v for v in list(G['CAL'].values()) if 0 < v['t'] - now < DAY and v['c'] == 'USD' and v['i'] in ('High', 'Medium')), key=lambda v: v['t'])[:5]
         if E: add('خبرهای آمریکا (وقت دبی):', *['%s %s%s' % (pd.to_datetime(v['t'] + 14400, unit='s').strftime('%H:%M'), '❗' if v['i'] == 'High' else '', G['news'].calfa(v['x']) or v['x']) for v in E])
@@ -44,15 +58,19 @@ def text(x, u=None, last=None, c=None):      # last: start of the candle at the 
     def acc():
         if u is None: return
         A = G['trade'].view(u.k); op = sum(z['pl'] for z in A['pos']); add('حساب تمرینی: %.2f دلار (%+.2f از شروع)، %d معاملهٔ باز%s' % (A['eq'], A['eq'] - A['start'], len(A['pos']), ' %+.2f' % op if A['pos'] else ''))
-    F = {'px': px, 'near': near, 'rsi': rsi, 'tr': tr, 'vol': vol, 'mkt': mkt, 'cal': cal, 'hl': hl, 'acc': acc}
+    F = {'px': px, 'near': near, 'rsi': rsi, 'tr': tr, 'vol': vol, 'chgs': chgs, 'gram': gram, 'res': res, 'mkt': lambda: rates('mkt'), 'fx': lambda: rates('fx'), 'oil': lambda: rates('oil'), 'cal': cal, 'hl': hl, 'acc': acc}
     for i in it:
         try: pv(i[3:]) if i[:3] == 'pv:' else F[i]()
         except Exception as e: print('DIGEST', i, type(e).__name__, str(e)[:80], flush=True)      # one missing part does not stop the rest
     if not L: return ''
     d = pd.to_datetime(now + 14400, unit='s'); return ('🟡 طلا %.2f%s\n%s، %s دبی' % (pn, '' if p else ' (آخرین قیمت)', G['chat'].fd(now + 14400), d.strftime('%H:%M')) + '\n'.join(['', *L]))[:3900]
 def auto(u):
-    now = time.time()
+    now = time.time(); d = time.gmtime(now + 14400)
     for x in [x for x in u.a if x['k'] == 'digest']:
+        if x.get('at'):               # fixed hours in Dubai, Monday to Friday
+            c = int(now) // 3600 * 3600
+            if d.tm_hour in x['at'] and d.tm_wday < 5 and c > x['last'] and now - c < 1800: q, x['last'] = x['last'], c; u.fire(text(x, u, q, c) or 'طلا: چیز تازه‌ای برای فرستادن نبود.')
+            continue
         c = int(live.span(int(now), x['per'])[0])
         if c > x['last'] and now - c > (60 if x['per'] in live.SEC else 1500) and live.price():      # wait until the new candle really exists
             q, x['last'] = x['last'], c; m = text(x, u, q, c)

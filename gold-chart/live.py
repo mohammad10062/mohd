@@ -192,6 +192,7 @@ def label(x):                       # one line that says what an alert does
     if k in ('above', 'below'): return 'طلا %s %g%s%s' % ('بالای' if k == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', every)
     if k == 'off': return label(x['o'])
     if k == 'digest': return G['digest'].label(x)
+    if k == 'ev': return G['econ'].label(x)
     if k == 'step': return 'هر %g دلار تغییر قیمت طلا' % x['v']
     if k == 'vola': return 'این ساعت طلا %g برابر معمول نوسان کند' % x['v']
     if k == 'move': return 'حرکت %g٪ یا بیشتر در %s' % (x['v'], {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']])
@@ -200,7 +201,7 @@ def label(x):                       # one line that says what an alert does
         return 'فرستادن %s با شروع هر بازه' % n if k == 'pvsend' else {'touch': 'رسیدن به ', 'near': 'نزدیک شدن (%g٪) به ' % x.get('d', .1), 'close': 'بسته شدن کندل %s آن‌طرف ' % PN[x.get('tf', '1h')]}[x.get('md', 'touch')] + n + lv + every
     if k == 'rsi': return 'شاخص RSI کندل %s، زیر %g یا بالای %g' % (PN[x.get('tf', '1h')], x.get('lo', 30), x.get('hi', 70))
     if k == 'news': return '%d دقیقه قبل از خبر %s %s' % (x.get('m', 15), 'خیلی مهم' if x.get('imp', 'H') == 'H' else 'مهم و خیلی مهم', 'همهٔ کشورها' if x.get('all') else 'آمریکا')
-    if k == 'brk': return 'تیترهای تازهٔ طلا، حداکثر هر %d دقیقه' % x.get('m', 30)
+    if k == 'brk': return '%s، ' % {'all': 'همهٔ تیترهای تازه', 'gold': 'تیترهای مرتبط با طلا'}.get(x.get('sc'), 'تیترهای خیلی مهم طلا') + ' حداکثر هر %d دقیقه' % x.get('m', 30)
     if k == 'report': return 'گزارش روزانه، ساعت %d دبی' % x.get('h', 8)
     if k == 'sig': return 'نشانهٔ استراتژی %s، %s' % (G['lib'].S[x['st']][1], PN[x['tf']])
     if k == 'quiet': return 'سکوت از ساعت %d تا %d دبی' % (x['a'], x['b'])
@@ -249,6 +250,7 @@ def checkone(u, now, p, ev):
     G['news'].alerts(u)
     if any(x['k'] == 'pvsend' for x in u.a): G['pivots'].auto(u)
     if any(x['k'] == 'digest' for x in u.a): G['digest'].auto(u)
+    if any(x['k'] == 'ev' for x in u.a): G['econ'].alerts(u)
     if any(x['k'] == 'sig' for x in u.a): G['lib'].alerts(u)
 def num(v, lo, hi):
     v = float(v)
@@ -262,7 +264,8 @@ def make(j):                        # check a new alert and keep only known fiel
         if not rep and (k == 'above') == (v <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
         x.update(v=v, **({'n': n} if n else {}), **rep)
     elif k == 'step': x['v'] = num(j['v'], 1, 1000)
-    elif k == 'digest': x.update(G['digest'].check(j)); x['last'] = int(span(int(time.time()), j['per'])[0])
+    elif k == 'digest': x.update(G['digest'].check(j)); x['last'] = int(time.time()) // 3600 * 3600 if x.get('at') else int(span(int(time.time()), j['per'])[0])
+    elif k == 'ev': x.update(G['econ'].check(j))
     elif k == 'vola': x['v'] = num(j['v'], 1.2, 10)
     elif k == 'move':
         x['v'] = num(j['v'], .05, 20); x['m'] = int(j['m'])
@@ -283,7 +286,7 @@ def make(j):                        # check a new alert and keep only known fiel
         x.update(tf=j.get('tf', '1h'), lo=num(j.get('lo', 30), 1, 60), hi=num(j.get('hi', 70), 40, 99))
         if x['tf'] not in ('15m', '1h', '4h', 'D') or x['lo'] >= x['hi']: raise ValueError('عدد پایین باید از بالا کوچک‌تر باشد')
     elif k == 'news': x.update(m=int(num(j.get('m', 15), 5, 120)), imp='M' if j.get('imp') == 'M' else 'H', all=int(bool(j.get('all'))))
-    elif k == 'brk': x['m'] = int(num(j.get('m', 30), 10, 720))
+    elif k == 'brk': x.update(m=int(num(j.get('m', 30), 10, 720)), sc=j.get('sc') if j.get('sc') in ('gold', 'all') else 'hot')
     elif k == 'report': x['h'] = int(num(j.get('h', 8), 0, 23))
     elif k == 'quiet':
         x.update(a=int(num(j['a'], 0, 23)), b=int(num(j['b'], 0, 23)))
@@ -316,7 +319,7 @@ def edit(j, u=OWNER):
             i = next((i for i, z in enumerate(A) if z['id'] == j.get('edit')), None) if j.get('edit') else None
             if i is not None: [u.mem.pop(m, None) for m in list(u.mem) if isinstance(m, tuple) and m[-1] == A[i]['id']]; A[i] = {'id': A[i]['id'], **x}; store(); return True
             if k in ('quiet', 'report', 'brk'): A[:] = [z for z in A if z['k'] != k]           # only one of these at a time
-            if any(label(z) == label(x) and z['k'] != 'off' for z in A): return True
+            if any(label(z) == label(x) and z.get('it') == x.get('it') and z['k'] != 'off' for z in A): return True
             if len(A) >= (50 if u.own else 20): raise ValueError('تعداد هشدارها پر است؛ اول یکی را پاک کن')
             A.append({'id': max([int(time.time() * 1000)] + [z['id'] + 1 for z in A]), **x})
         store(); return True
@@ -347,7 +350,7 @@ def loop2():
         t0 = time.time(); idle = t0 - G['market'].WANT[0] >= 1800
         for s in LIVE + [x for x in G['SYMS'] if x not in LIVE]:
             M = G['market']
-            if s in G['READY'] and (s in LIVE or time.time() - M.WANT[0] < 1800):      # the other symbols only while the market page is in use
+            if s in G['READY'] and (s in LIVE or s in G['digest'].need() or time.time() - M.WANT[0] < 1800):      # the other symbols only while the market page is in use
                 try: intraday(s); LERR.pop('intraday', None)
                 except Exception as e: LERR['intraday'] = '%s: %s' % (type(e).__name__, str(e)[:80])
         while time.time() - t0 < (600 if len(G['READY']) >= 4 else 20) and not (idle and G['market'].WANT[0] > t0): time.sleep(5)      # start at once when the page is opened
