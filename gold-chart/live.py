@@ -75,7 +75,7 @@ def tg(text):
     except Exception as e: LERR['telegram'] = type(e).__name__; return False
 class User:                         # one person with their own alerts, log and memory
     def __init__(self, a, log, send, own=True): self.a, self.log, self.send, self.own, self.mem = a, log, send, own, {}
-    mute = False
+    mute = False; k = None
     def fire(self, text): self.log.insert(0, {'t': int(time.time()), 'x': text, 'tg': not self.mute and bool(self.send(text)), **({'mute': 1} if self.mute else {})}); del self.log[60 if self.own else 15:]; store()
 MEMS, TICK, LAST = {}, {}, {}
 def tosub(k, text):
@@ -85,7 +85,7 @@ def tosub(k, text):
     except Exception: pass
     return False
 def user(k):
-    v = SUBS[k]; u = User(v.setdefault('a', []), v.setdefault('log', []), lambda x: tosub(k, x), False); u.mem = MEMS.setdefault(k, {}); return u
+    v = SUBS[k]; u = User(v.setdefault('a', []), v.setdefault('log', []), lambda x: tosub(k, x), False); u.mem = MEMS.setdefault(k, {}); u.k = k; return u
 def digest(key): return hashlib.sha256(key.encode()).hexdigest()
 def bykey(key):                     # a browser proves who it is with the secret it sent through Telegram
     if not re.fullmatch('[0-9a-f]{32}', key or ''): return None
@@ -163,7 +163,10 @@ def person(j):
     store()
 LS = threading.Lock()
 def store():
-    with LS: G['save']('alerts', {'a': list(ALERTS), 'log': list(LOG), 'subs': {k: dict(v) for k, v in list(SUBS.items())}, 'ban': sorted(BAN), 'code': CODE[0]})
+    with LS:
+      for i in range(4):
+        try: G['save']('alerts', {'tr': G['trade'].OWN, 'a': list(ALERTS), 'log': list(LOG), 'subs': {k: dict(v) for k, v in list(SUBS.items())}, 'ban': sorted(BAN), 'code': CODE[0]}); break
+        except RuntimeError: time.sleep(.05)      # somebody changed a list while it was being written
 OWNER = User(ALERTS, LOG, lambda x: tg(x))
 def rsi(c, n=14):
     d = pd.Series(c).diff(); f = lambda s: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); u, v = f(d.clip(lower=0)), f(-d.clip(upper=0)); return (100 * u / (u + v)).to_numpy()
@@ -171,8 +174,9 @@ MEM = {}
 def check():
     now = time.time(); p = price(); TICK.clear(); U = [OWNER] + [user(k) for k, v in list(SUBS.items()) if v['ok']]; ev = []
     for u in U:
-        try: checkone(u, now, p, ev)
-        except Exception as e: LERR['user'] = '%s: %s' % (type(e).__name__, str(e)[:80])
+        for f in (lambda: checkone(u, now, p, ev), lambda: G['trade'].step(u, u.k, p, now)):
+            try: f()
+            except Exception as e: LERR['user'] = '%s: %s' % (type(e).__name__, str(e)[:80])
     if p: MEM['p'] = p[1]
 def level(kind, per):
     if (kind, per) not in TICK: TICK[kind, per] = G['pivots'].gold(kind, per)
@@ -282,6 +286,7 @@ def make(j):                        # check a new alert and keep only known fiel
     else: raise ValueError('bad input')
     return x
 def edit(j, u=OWNER):
+    if str(j.get('k')).startswith('tr.'): return G['trade'].act(j, u, u.k)
     with LK:
         k = j.get('k'); A = u.a
         if j.get('del') is not None: A[:] = [x for x in A if x['id'] != j['del']]
@@ -314,7 +319,7 @@ def mine(key, j=None):              # what a visitor sees and changes: only thei
     return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': [{**x, 'x': label(x)} for x in v['a']], 'log': v['log'], 'u': v.get('u', ''), 'tg': True} if v else {})}
 def state(): return {**now(), 'a': [{**x, 'x': label(x)} for x in ALERTS], 'log': LOG[:30], 'subs': [[k, v['n'] + (' (یوزر: ' + v['u'] + ')' if v.get('u') else ''), v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
 def load():
-    try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update({k: {'a': first(), 'log': [], **v} for k, v in j.get('subs', {}).items()}); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', '')
+    try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update({k: {'a': first(), 'log': [], **v} for k, v in j.get('subs', {}).items()}); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', ''); G['trade'].OWN.update(j.get('tr') or {})
     except Exception: pass
 def loop():
     while True:

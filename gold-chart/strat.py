@@ -4,7 +4,7 @@ from functools import lru_cache
 import numpy as np, pandas as pd
 import live
 G = {}; DAY = 86400
-SPREAD = {2008: 5.27, 2009: 4.87, 2010: 4.17, 2011: 2.75, 2012: 2.16, 2013: 2.37, 2014: 2.23, 2015: 2.61, 2016: 2.42, 2017: 1.89, 2018: 1.83, 2019: 2.12, 2020: 2.16, 2021: 1.96, 2022: 2.01, 2023: 1.70, 2024: 1.58, 2025: 1.73, 2026: 1.44}   # median spread measured in the stored ticks, in 0.01%
+SPREAD = {2003: 12.7, 2004: 11.2, 2005: 10.3, 2006: 7.6, 2007: 6.6, 2008: 5.27, 2009: 4.87, 2010: 4.17, 2011: 2.75, 2012: 2.16, 2013: 2.37, 2014: 2.23, 2015: 2.61, 2016: 2.42, 2017: 1.89, 2018: 1.83, 2019: 2.12, 2020: 2.16, 2021: 1.96, 2022: 2.01, 2023: 1.70, 2024: 1.58, 2025: 1.73, 2026: 1.44}   # median spread measured in the stored ticks, in 0.01%; before 2008 it is assumed: the same dollars as in 2008
 NEW = 1798761600        # 2027-01-01: the rules were fixed on this day, so later trades are a fair test
 ALL = ['pv_bounce', 'pv_break', 'pv_cross', 'donch', 'cross', 'rsi', 'bb']
 def one(o, h, l, c, E, T, S, limit):  # one long trade inside a day; when a bar touches both, the stop counts

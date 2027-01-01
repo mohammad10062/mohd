@@ -2,7 +2,7 @@
 import threading, time
 import numpy as np, pandas as pd
 import live, strat
-G = {}; DAY = 86400; LK = threading.Lock(); RES = {}; TF = {'15m': (900, 2020), '1h': (3600, 2008), '4h': (14400, 2008), 'D': (DAY, 2008)}; SWAP = 5 / 365 / 100 * 100      # % a day for keeping a long position
+G = {}; DAY = 86400; LK = threading.Lock(); RES = {}; TF = {'15m': (900, 2003), '1h': (3600, 2003), '4h': (14400, 2003), 'D': (DAY, 2003)}; SWAP = 5 / 365 / 100 * 100      # % a day for keeping a long position
 CAT = {'trend': 'روند', 'break': 'شکست', 'rev': 'برگشتی', 'candle': 'الگوی کندل', 'smc': 'پول هوشمند', 'time': 'زمانی'}
 S = {  # name: (group, title, rule)
  'don20': ('trend', 'دانچیان ۲۰/۱۰', 'بسته شدن بالای سقف ۲۰ کندل: خرید. زیر کف ۱۰ کندل: خروج. فروش برعکس.'),
@@ -131,11 +131,11 @@ def signals(name, t, a):            # entry and exit decisions at each close; nu
 def walk(t, a, sg, trend, i0):      # one position at a time
     (el, es, xl, xs), stop, tgt, mb, atr = sg
     if trend: e = pd.Series(a[:, 3]).ewm(span=200, adjust=False).mean().to_numpy(); el, es = el & (a[:, 3] > e), es & (a[:, 3] < e)
-    O, H, L, C = (x.tolist() for x in a.T); N = len(t); R = []; go = np.flatnonzero(el | es); i = max(i0, 210); pos = None; XL, XS = xl.tolist(), xs.tolist()
+    O, H, L, C = (x.tolist() for x in a.T); N = len(t); R = []; go = np.flatnonzero(el | es); i = max(i0, 210); pos = None; SD, TD = atr if isinstance(atr, tuple) else (stop * atr if stop else None, tgt * atr if tgt else None); stop = SD is not None; tgt = TD is not None; XL, XS = xl.tolist(), xs.tolist()
     while True:
         k = int(np.searchsorted(go, i))
         if k >= len(go) or go[k] >= N - 1: break
-        i = int(go[k]); s = 1 if el[i] else -1; e = i + 1; f = O[e]; A = atr[i]; sl = f - s * stop * A if stop else None; tp = f + s * tgt * A if tgt else None; x = None; j = e
+        i = int(go[k]); s = 1 if el[i] else -1; e = i + 1; f = O[e]; sl = f - s * SD[i] if stop else None; tp = f + s * TD[i] if tgt else None; x = None; j = e
         while j < N:
             if sl is not None and (L[j] <= sl if s > 0 else H[j] >= sl): x = (min(sl, O[j]) if s > 0 else max(sl, O[j])); end = j; nxt = j; break      # a bar that touches both counts as a loss
             if tp is not None and (H[j] >= tp if s > 0 else L[j] <= tp): x = (max(tp, O[j]) if s > 0 else min(tp, O[j])); end = j; nxt = j; break

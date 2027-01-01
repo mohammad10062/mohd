@@ -1,5 +1,5 @@
 // Strategy library, alert builder, sign-in gate and the "more" menu
-const MORE=[['q','بپرس','از گذشتهٔ طلا فارسی بپرس'],['a','تحلیل','لحظه‌های شبیه الان'],['w','خبر','تیترها و تقویم اقتصادی'],['l','زنده','نمودار TradingView'],['r','واکنش','طلا با بازارها و آمار'],['b','تکان‌ها','بزرگ‌ترین حرکت‌ها'],['h','ساعت‌ها','پرحرکت‌ترین ساعت و روز']];
+const MORE=[['c','نمودار گذشته','طلا و بازارها از ۲۰۰۳'],['d','سلامت داده','کامل بودن داده از ۲۰۰۳'],['q','بپرس','از گذشتهٔ طلا فارسی بپرس'],['a','تحلیل','لحظه‌های شبیه الان'],['w','خبر','تیترها و تقویم اقتصادی'],['r','واکنش','طلا با بازارها و آمار'],['b','تکان‌ها','بزرگ‌ترین حرکت‌ها'],['h','ساعت‌ها','پرحرکت‌ترین ساعت و روز']];
 function more(){const L=$('xl');if(L.firstChild)return;L.innerHTML=`<div class="gr">${MORE.map(m=>`<button data-go="${m[0]}"><b>${m[1]}</b><span>${m[2]}</span></button>`).join('')}</div>`;L.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>tab(b.dataset.go))}
 function tools(o){$('tools').style.display=o?'':'none';$('tb').className=o?'on':'';$('tb').setAttribute('aria-expanded',!!o);try{localStorage.tools=o?1:''}catch(e){}draw()}
 

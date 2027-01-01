@@ -4,7 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
-import live, strat, news, pivots, market, lib
+import live, strat, news, pivots, market, lib, trade
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -246,7 +246,7 @@ def warm():
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 GATE = threading.BoundedSemaphore(4)      # visitors share at most four requests at a time
-OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report', 'lib', 'panels.js'}
+OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report', 'lib', 'panels.js', 'trade.js', 'trade', 'sim', 'audit'}
 FILES = {}
 class H(BaseHTTPRequestHandler):
     pub, timeout = False, 40
@@ -288,7 +288,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if p in ('', 'index.html'): return self.static('index.html', 'text/html; charset=utf-8')
             if self.pub and p not in OPEN: return self.out(404, b'{}', 'application/json')
-            if p in ('market.js', 'panels.js'): return self.static(p, 'text/javascript; charset=utf-8')
+            if p in ('market.js', 'panels.js', 'trade.js'): return self.static(p, 'text/javascript; charset=utf-8')
             if self.pub and p not in ('mine', 'status') and not live.bykey(self.headers.get('X-Key', '')): return self.out(401, '{"error":"اول وارد حسابت شو"}'.encode(), 'application/json')
             if p == 'market': return self.out(200, json.dumps(market.page(q.get('tf', 'D'))).encode(), 'application/json')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
@@ -318,6 +318,9 @@ class H(BaseHTTPRequestHandler):
             elif p == 'lib':
                 if q.get('f') not in lib.TF: raise ValueError('bad input')
                 r = lib.table(q['f'], q.get('trend') == '1')
+            elif p == 'trade': r = trade.view(live.bykey(self.headers.get('X-Key', '')) if self.pub else None)
+            elif p == 'sim': r = trade.sim(q)
+            elif p == 'audit': r = trade.audit()
             elif p == 'touch': r = strat.touch(*pk(q))
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
@@ -329,9 +332,9 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
         except Exception as e: self.out(400, json.dumps({'error': 'این بخش الان جواب نداد' if self.pub and not isinstance(e, ValueError) else '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = lib.G = globals(); globals()['chat'] = chat
+    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = lib.G = trade.G = globals(); globals()['chat'] = chat
     live.load()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
-    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator, lib.warm)]
+    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator, lib.warm, trade.warm)]
     P = type('P', (H,), {'pub': True}); threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PUBPORT', 8491))), P).serve_forever, daemon=True).start()      # read-only copy for other people
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()
