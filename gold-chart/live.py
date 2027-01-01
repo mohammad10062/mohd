@@ -191,6 +191,7 @@ def label(x):                       # one line that says what an alert does
     k, every = x['k'], '، هر بار' if x.get('rep') else ''
     if k in ('above', 'below'): return 'طلا %s %g%s%s' % ('بالای' if k == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', every)
     if k == 'step': return 'هر %g دلار تغییر قیمت طلا' % x['v']
+    if k == 'vola': return 'این ساعت طلا %g برابر معمول نوسان کند' % x['v']
     if k == 'move': return 'حرکت %g٪ یا بیشتر در %s' % (x['v'], {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']])
     if k in ('pivot', 'pvsend'):
         n = 'پیوت %s %s' % ('همهٔ نوع‌ها' if x.get('kind') == 'all' else KN[x.get('kind', 'classic')], PN[x.get('per', 'D')]); lv = '، فقط ' + ' '.join(x['lv']) if x.get('lv') else ''
@@ -219,6 +220,9 @@ def checkone(u, now, p, ev):
             z = next((v for t, v in list(SPOT) if t >= now - x['m'] * 60), None)
             if z is None or SPOT[0][0] > now - x['m'] * 60: t, A = tip(*G['bars']('xauusd', 300), 300); i = int(np.searchsorted(t, now - x['m'] * 60)) - 1; z = A[i, 3] if i >= 0 and now - x['m'] * 60 - t[i] < 1800 else None
             if z and abs(b / z - 1) * 100 >= x['v']: M['m', id_] = now; fire('حرکت تند طلا: %+.2f%% در %s. قیمت الان: %.2f' % (100 * (b / z - 1), {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']], b))
+        elif k == 'vola' and b:
+            h = int(now // 3600); z = TICK.get(('vola',)) or G['market'].volat('xauusd'); TICK['vola',] = z; q = z['cur']
+            if q[3] and z['t'] // 3600 == h and q[1] >= x['v'] * q[3] and M.get(('v', id_)) != h: M['v', id_] = h; fire('نوسان غیرعادی طلا: در این ساعت %.1f دلار (%.2f%%)، %.1f برابر معمول همین ساعت. قیمت الان: %.2f' % (q[2], q[1], q[1] / q[3], b))
         elif k == 'pivot' and (a or x.get('md') == 'close'):
             kind, per, md = x.get('kind', 'classic'), x.get('per', 'D'), x.get('md', 'touch'); d, L = level(kind, per); L = [z for z in L if not x.get('lv') or z[0] in x['lv']]; m = M.setdefault(('hit', id_), [0, {}])
             if m[0] != d: m[0] = d; m[1] = {}
@@ -255,6 +259,7 @@ def make(j):                        # check a new alert and keep only known fiel
         if not rep and (k == 'above') == (v <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
         x.update(v=v, **({'n': n} if n else {}), **rep)
     elif k == 'step': x['v'] = num(j['v'], 1, 1000)
+    elif k == 'vola': x['v'] = num(j['v'], 1.2, 10)
     elif k == 'move':
         x['v'] = num(j['v'], .05, 20); x['m'] = int(j['m'])
         if x['m'] not in (15, 60, 240, 1440): raise ValueError('bad input')

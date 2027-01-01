@@ -4,7 +4,7 @@ import numpy as np, pandas as pd
 import live
 G = {}; DAY = 86400; SNAP = {}; WANT = [0]; LK = threading.Lock(); C = {}
 GRP = {'metal': ['xauusd', 'xagusd', 'xptcmdusd', 'xpdcmdusd', 'coppercmdusd', 'gldususd', 'gdxususd'], 'fx': ['eurusd', 'gbpusd', 'usdjpy', 'usdchf', 'usdcad', 'audusd', 'nzdusd', 'usdcnh', 'usdzar', 'dollaridxusd', 'eurjpy', 'gbpjpy', 'audjpy', 'chfjpy', 'eurgbp', 'eurchf'], 'idx': ['usa500idxusd', 'usatechidxusd', 'usa30idxusd', 'deuidxeur', 'fraidxeur', 'gbridxgbp', 'eusidxeur', 'jpnidxjpy', 'hkgidxhkd', 'chiidxusd', 'volidxusd', 'ustbondtrusd'], 'oil': ['brentcmdusd', 'lightcmdusd', 'gascmdusd'], 'coin': ['btcusd', 'ethusd']}
-WIN = {'1h': 3600, '4h': 14400, '1D': DAY, '1W': 7 * DAY, '1M': 30 * DAY, '3M': 91 * DAY, '1Y': 365 * DAY}; TFS = {'15m': 900, '1h': 3600, '4h': 14400, 'D': DAY, 'W': 0}
+WIN = {'1h': 3600, '4h': 14400, '1D': DAY, '1W': 7 * DAY, '1M': 30 * DAY, '3M': 91 * DAY, '6M': 182 * DAY, '1Y': 365 * DAY}; TFS = {'15m': 900, '1h': 3600, '4h': 14400, 'D': DAY, 'W': 0}
 LEG = {'EUR': ('eurusd', 1), 'GBP': ('gbpusd', 1), 'AUD': ('audusd', 1), 'NZD': ('nzdusd', 1), 'JPY': ('usdjpy', -1), 'CHF': ('usdchf', -1), 'CAD': ('usdcad', -1)}
 def wk(s): return s not in ('btcusd', 'ethusd')
 def snap(s, t, a):                  # keep only what these pages need in memory
@@ -70,6 +70,9 @@ def page(tf):
     WANT[0] = time.time()
     if tf not in TFS: raise ValueError('bad input')
     return {'grp': GRP, 'rows': memo('t' + tf, lambda: table(tf)), 'str': memo('str', strength), 'risk': memo('risk', risk), 'n': [len(SNAP), len(G['SYMS'])], 'now': int(time.time())}
+def rate(o):                        # how many usual indicators point up or down; +1 up, -1 down
+    m = [1 if e else -1 for e in o['ema'] if e is not None]; q = [(-1 if o[k] >= hi else 1 if o[k] <= lo else 0) for k, lo, hi in (('rsi', 30, 70), ('k', 20, 80), ('cci', -100, 100), ('wr', -80, -20)) if o.get(k) is not None]; v = m + q
+    return {'ma': [m.count(1), m.count(-1)], 'os': [q.count(1), q.count(-1), q.count(0)], 's': r(100 * sum(v) / len(v), 0) if v else None}
 def symbol(s):
     WANT[0] = time.time()
     if s not in SNAP: raise ValueError('این نماد هنوز آماده نیست؛ کمی بعد دوباره بزن')
@@ -77,7 +80,7 @@ def symbol(s):
     for n, k in (('روز', 1), ('هفته', 5), ('ماه', 21), ('۳ ماه', 63), ('یک سال', 260)): z = D[-k:]; hi, lo = float(z[:, 1].max()), float(z[:, 2].min()); R.append([n, float('%.7g' % lo), float('%.7g' % hi), r(100 * (p - lo) / (hi - lo), 0) if hi > lo else 50])
     vh = 100 * (H[:, 1] - H[:, 2]) / H[:, 3]; hr = (h % DAY) // 3600; dt = pd.to_datetime(d, unit='s'); vd = 100 * (D[:, 1] - D[:, 2]) / D[:, 3]; wd = np.asarray(dt.weekday); q = d > d[-1] - 2 * 365 * DAY
     M = pd.Series(D[:, 3], index=dt).resample('MS').last(); pr = 100 * M.pct_change(); pr = pr.iloc[1:-1]; mo = {int(k): [r(v.mean()), r((v > 0).mean()), len(v)] for k, v in pr.groupby(pr.index.month)}
-    return {'s': s, 'p': float('%.7g' % p), 't': t, 'w': w, 'range': R, 'tf': {k: osc(bars(s, k)[1]) for k in TFS}, 'vh': [r(vh[hr == k].mean(), 3) if (hr == k).sum() > 20 else None for k in range(24)], 'vd': [r(vd[q & (wd == k)].mean()) if (q & (wd == k)).sum() > 20 else None for k in range(7)], 'mo': mo, 'y0': int(dt[0].year)}
+    T = {k: osc(bars(s, k)[1]) for k in TFS}; return {'s': s, 'p': float('%.7g' % p), 't': t, 'w': w, 'range': R, 'tf': T, 'rate': {k: rate(o) for k, o in T.items()}, 'vh': [r(vh[hr == k].mean(), 3) if (hr == k).sum() > 20 else None for k in range(24)], 'vd': [r(vd[q & (wd == k)].mean()) if (q & (wd == k)).sum() > 20 else None for k in range(7)], 'mo': mo, 'y0': int(dt[0].year)}
 def corr(s, n):
     WANT[0] = time.time()
     if s not in SNAP or n not in (30, 90, 250): raise ValueError('bad input')
@@ -87,3 +90,33 @@ def corr(s, n):
         m = pd.concat([b, f(x)], axis=1, join='inner').iloc[-n - 1:].diff().dropna()
         if len(m) >= n * .7: o.append([x, r(m.iloc[:, 0].corr(m.iloc[:, 1]))])
     return sorted((v for v in o if v[1] is not None), key=lambda v: -v[1])
+
+# ---------- volatility by hour, weekday and month, over any part of the history ----------
+SES = {'syd': 'Australia/Sydney', 'tok': 'Asia/Tokyo', 'lon': 'Europe/London', 'ny': 'America/New_York'}; NDH, NDD, NDM = (7, 30, 90, 365, 1825, 0), (30, 90, 365, 1825, 0), (12, 36, 60, 120, 0)
+VC = {}
+def hist(s):                        # hourly and daily bars of the whole history, remade when new prices arrive
+    k = (live.VER.get(s, 0), int(time.time() // DAY)); q = VC.get(s)
+    if not q or q[0] != k:
+        t, a = G['bars'](s, 3600); D = live.cut(t, a, 'D', wk(s))
+        if len(VC) > 3: VC.pop(next(iter(VC)), None)
+        q = VC[s] = (k, t, a, D[0] + 7200, D[2])
+    t, a, d, A = q[1:]
+    if s == 'xauusd':
+        n = len(t); t, a = live.tip(t, a, 3600)
+        if len(t) > n or not np.array_equal(a[-1], q[2][-1]): w = slice(max(0, n - 60), None); D = live.cut(t[w], a[w], 'D', wk(s)); x = D[0] + 7200; k = d < x[1]; d, A = np.concatenate([d[k], x[1:]]), np.concatenate([A[k], D[2][1:]])
+    return t, a, d, A
+def volat(s, nh=30, nd=90, nm=12, ses='', wd=-1):
+    WANT[0] = time.time()
+    if s not in G['READY'] or nh not in NDH or nd not in NDD or nm not in NDM or ses not in ('', *SES) or wd not in range(-1, 7): raise ValueError('bad input')
+    t, a, d, D = hist(s); end = int(t[-1]); pc = lambda z: 100 * (z[:, 1] - z[:, 2]) / z[:, 3]; w = t >= (end - nh * DAY if nh else 0); w &= np.arange(len(t)) < len(t) - 1      # the running hour is left out of the averages
+    if wd >= 0: w &= ((t + 7200) // DAY + 3) % 7 == wd
+    x, b = t[w], a[w]
+    if ses: z = pd.to_datetime(x, unit='s', utc=True).tz_convert(SES[ses]); k = np.asarray((z.hour >= 8) & (z.hour < 17) & (z.weekday < 5)); x, b = x[k], b[k]
+    v, u, h = pc(b), b[:, 1] - b[:, 2], x % DAY // 3600; few = 1 if nh == 7 or wd >= 0 and nh <= 30 and nh else 3; H = [[r(v[h == k].mean(), 4), float('%.4g' % u[h == k].mean()), int((h == k).sum())] if (h == k).sum() >= few else None for k in range(24)]
+    full = np.arange(len(d)) < len(d) - 1; y = pc(D); q = (d >= (end - nd * DAY if nd else 0)) & full; wdn = (d // DAY + 3) % 7; W = [[r(y[q & (wdn == k)].mean(), 3), float('%.4g' % (D[:, 1] - D[:, 2])[q & (wdn == k)].mean()), int((q & (wdn == k)).sum())] if (q & (wdn == k)).sum() >= 3 else None for k in range(7)]
+    M = live.cut(d - 7200, D, 'M', wk(s)); mt = pd.to_datetime((M[0] + M[1]) // 2, unit='s'); mv = pc(M[2]); i = np.arange(len(mv)); p = (i < len(mv) - 1) & (i > 0) & (i >= len(mv) - 1 - nm if nm else True); mo = np.asarray(mt.month); MM = [[r(mv[p & (mo == k)].mean(), 2), float('%.4g' % (M[2][:, 1] - M[2][:, 2])[p & (mo == k)].mean()), int((p & (mo == k)).sum())] if (p & (mo == k)).any() else None for k in range(1, 13)]
+    c0 = t[-1]; same = (t % DAY // 3600 == c0 % DAY // 3600) & (t >= end - 30 * DAY) & (t < c0); cur = [int(c0 % DAY // 3600), r(pc(a[-1:])[0], 3), float('%.4g' % (a[-1, 1] - a[-1, 2])), r(pc(a[same]).mean(), 3) if same.sum() > 2 else None]
+    # how much of a usual day is already used, and how much is usual by this time
+    day = live.span(t[t >= end - 100 * DAY], 'D', wk(s))[0]; z = pd.DataFrame(a[t >= end - 100 * DAY], columns=list('ohlc')); z['d'] = day; z['e'] = t[t >= end - 100 * DAY] - day; g = z.groupby('d'); z['r'] = 100 * (g.h.cummax() - g.l.cummin()) / z.c; e = z.e.iloc[-1]; past = z[(z.d < day[-1]) & (z.e <= e)].groupby('d').r.last().tail(60); usual = y[full][-20:].mean(); today = float(y[-1])
+    yr = np.asarray(pd.to_datetime(d, unit='s').year); Y = [[int(k), r(y[(yr == k) & full].mean(), 2)] for k in np.unique(yr) if ((yr == k) & full).sum() > 20]
+    return {'s': s, 't': end, 'p': float('%.7g' % a[-1, 3]), 'h': H, 'd': W, 'm': MM, 'ha': r(v.mean(), 4) if len(v) else None, 'da': r(y[q].mean(), 3) if q.any() else None, 'ma': r(mv[p].mean(), 2) if p.any() else None, 'cur': cur, 'wd': int(wdn[-1]), 'mn': int(mo[-1]), 'day': [r(today), r(usual), r(past.mean()) if len(past) > 10 else None, float('%.4g' % (D[-1, 1] - D[-1, 2])), float('%.4g' % (D[full][-20:, 1] - D[full][-20:, 2]).mean())], 'y': Y, 'y0': int(yr[0])}
