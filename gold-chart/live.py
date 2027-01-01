@@ -1,5 +1,5 @@
 # Live gold price, intraday bars, pivot levels and alerts
-import csv, glob, json, os, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import csv, glob, hashlib, json, os, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import numpy as np, pandas as pd
 G = {}; DAY = 86400; SPOT = []; EXTRA, VER, LERR = {}, {}, {}; LOG, ALERTS = [], []; LK = threading.Lock()
 LIVE = ['xauusd', 'eurusd', 'usdjpy', 'xagusd']; URL = 'https://xaus.com/api/v1/spot'
@@ -68,18 +68,28 @@ BAN, BOT, CODE = set(), [''], ['']
 SUBS = {}                           # people who started the bot; they get alerts only after the owner says yes
 def bot(m, **a):
     with urllib.request.urlopen(urllib.request.Request('https://api.telegram.org/bot%s/%s' % (os.environ['TG_TOKEN'], m), urllib.parse.urlencode(a).encode()), timeout=45) as f: return json.loads(f.read()).get('result')
-def tg(text, everyone=False):
+def tg(text):
     chat = os.environ.get('TG_CHAT')
     if not os.environ.get('TG_TOKEN') or not chat: return False
-    if everyone:
-        for k, v in list(SUBS.items()):
-            if v['ok']:
-                try: bot('sendMessage', chat_id=k, text=text)
-                except urllib.error.HTTPError as e:
-                    if e.code == 403: SUBS.pop(k, None)      # they blocked the bot
-                except Exception: pass
     try: bot('sendMessage', chat_id=chat, text=text); LERR.pop('telegram', None); return True
     except Exception as e: LERR['telegram'] = type(e).__name__; return False
+class User:                         # one person with their own alerts, log and memory
+    def __init__(self, a, log, send, own=True): self.a, self.log, self.send, self.own, self.mem = a, log, send, own, {}
+    def fire(self, text): self.log.insert(0, {'t': int(time.time()), 'x': text, 'tg': bool(self.send(text))}); del self.log[60 if self.own else 15:]; store()
+MEMS, TICK, LAST = {}, {}, {}
+def tosub(k, text):
+    try: bot('sendMessage', chat_id=k, text=text); return True
+    except urllib.error.HTTPError as e:
+        if e.code == 403: SUBS.pop(k, None)      # they blocked the bot
+    except Exception: pass
+    return False
+def user(k):
+    v = SUBS[k]; u = User(v.setdefault('a', []), v.setdefault('log', []), lambda x: tosub(k, x), False); u.mem = MEMS.setdefault(k, {}); return u
+def digest(key): return hashlib.sha256(key.encode()).hexdigest()
+def bykey(key):                     # a browser proves who it is with the secret it sent through Telegram
+    if not re.fullmatch('[0-9a-f]{32}', key or ''): return None
+    d = digest(key); return next((k for k, v in list(SUBS.items()) if v['ok'] and d in v.get('key', [])), None)
+def first(): return [{'id': 1, 'k': 'pivot', 'kind': 'classic', 'per': 'D'}, {'id': 2, 'k': 'news'}]      # what a new person starts with
 def who(c): return re.sub(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]', '', ' '.join(str(c.get(z) or '') for z in ('first_name', 'last_name'))).strip()[:40] + (' @' + c['username'] if c.get('username') else '')
 def joinlink(): return 'https://t.me/%s?start=%s' % (BOT[0], CODE[0]) if BOT[0] and CODE[0] else ''
 def people():
@@ -94,11 +104,17 @@ def people():
                 if c.get('type') != 'private' or not k or k == os.environ['TG_CHAT']: continue
                 if x.startswith('/stop'):
                     if SUBS.pop(k, None): store(); bot('sendMessage', chat_id=k, text='قطع شد. دیگر پیامی نمی‌آید.')
-                elif x == '/start ' + CODE[0] and k not in BAN and len(SUBS) < 50 and not SUBS.get(k, {}).get('ok'):      # came from the button on the public page
-                    n = who(c); SUBS[k] = {'n': n or k, 'ok': True}; store(); bot('sendMessage', chat_id=k, text='وصل شد. از این به بعد هشدارهای طلا برایت می‌آید. این‌ها خبر و سطح قیمت است، نه پیشنهاد خرید و فروش. برای قطع کردن /stop را بزن.'); tg('%s به هشدارهای طلا وصل شد. اگر نمی‌خواهی، در صفحهٔ «هشدار» قطعش کن.' % SUBS[k]['n'])
-                elif k not in SUBS and len(SUBS) < 50:
-                    n = who(c); SUBS[k] = {'n': n or k, 'ok': False}; store()
-                    bot('sendMessage', chat_id=k, text='درخواستت ثبت شد. اگر صاحب ربات تأیید کند، هشدارهای طلا برایت می‌آید. برای انصراف /stop را بزن.'); tg('%s می‌خواهد هشدارهای طلا را بگیرد. برای تأیید، صفحهٔ «هشدار» برنامه را باز کن.' % SUBS[k]['n'])
+                else:
+                    z = re.fullmatch('/start ([0-9a-f]{12})(?:-([0-9a-f]{32}))?', x); good = bool(z and z[1] == CODE[0] and k not in BAN); v = SUBS.get(k)
+                    if not v and len(SUBS) >= 50: bot('sendMessage', chat_id=k, text='ظرفیت پر است.'); continue
+                    new = not v; was = v and v['ok']
+                    if new: v = SUBS[k] = {'n': who(c) or k, 'ok': False, 'a': first(), 'log': []}
+                    if z and z[1] == CODE[0] and z[2]: v['key'] = (v.get('key', []) + [digest(z[2])])[-3:]      # up to three browsers
+                    if good: v['ok'] = True
+                    if good and not was: bot('sendMessage', chat_id=k, text='وصل شد. به صفحهٔ طلا برگرد و هشدارهای خودت را انتخاب کن؛ فقط همان‌ها برایت می‌آید. فعلاً پیوت روزانه و ۱۵ دقیقه قبل از خبر مهم روشن است. این‌ها خبر و سطح قیمت است، نه پیشنهاد خرید و فروش. برای قطع کردن /stop را بزن.'); tg('%s به ربات وصل شد و هشدارهای خودش را می‌گیرد. اگر نمی‌خواهی، در صفحهٔ «هشدار» قطعش کن.' % v['n'])
+                    elif good and z[2]: bot('sendMessage', chat_id=k, text='این مرورگر هم وصل شد. هشدارهایت همان‌هاست.')
+                    elif new: bot('sendMessage', chat_id=k, text='درخواستت ثبت شد. اگر صاحب ربات تأیید کند، هشدارهای طلا برایت می‌آید. برای انصراف /stop را بزن.'); tg('%s می‌خواهد به ربات وصل شود. برای تأیید، صفحهٔ «هشدار» برنامه را باز کن.' % v['n'])
+                    store()
         except Exception as e: LERR['bot'] = type(e).__name__; time.sleep(30)
         else: LERR.pop('bot', None); time.sleep(1)
 def person(j):
@@ -106,52 +122,65 @@ def person(j):
     if k not in SUBS: raise ValueError('این شخص دیگر در فهرست نیست')
     if j.get('ok'):
         SUBS[k]['ok'] = True; BAN.discard(k)
-        try: bot('sendMessage', chat_id=k, text='تأیید شدی. از این به بعد هشدارهای طلا برایت می‌آید. برای قطع کردن /stop را بزن.')
+        try: bot('sendMessage', chat_id=k, text='تأیید شدی. پیوت روزانه و ۱۵ دقیقه قبل از خبر مهم برایت می‌آید. برای انتخاب هشدارهای خودت، در صفحهٔ طلا «وصل کردن تلگرام من» را بزن. برای قطع کردن /stop.')
         except Exception: pass
     else: SUBS.pop(k); BAN.add(k)          # the public button no longer lets them in by itself
     store()
-def fire(text): LOG.insert(0, {'t': int(time.time()), 'x': text, 'tg': tg(text, True)}); del LOG[60:]; store()
-def store(): G['save']('alerts', {'a': ALERTS, 'log': LOG, 'subs': SUBS, 'ban': sorted(BAN), 'code': CODE[0]})
+LS = threading.Lock()
+def store():
+    with LS: G['save']('alerts', {'a': list(ALERTS), 'log': list(LOG), 'subs': {k: dict(v) for k, v in list(SUBS.items())}, 'ban': sorted(BAN), 'code': CODE[0]})
+OWNER = User(ALERTS, LOG, lambda x: tg(x))
 def rsi(c, n=14):
     d = pd.Series(c).diff(); f = lambda s: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); u, v = f(d.clip(lower=0)), f(-d.clip(upper=0)); return (100 * u / (u + v)).to_numpy()
 MEM = {}
 def check():
-    now = time.time(); p = price(); K = {x['k'] for x in ALERTS}
+    now = time.time(); p = price(); TICK.clear(); U = [OWNER] + [user(k) for k, v in list(SUBS.items()) if v['ok']]; ev = []; h = int(now // 3600)
+    if p and MEM.get('h') != h:
+        t, a = tip(*G['bars']('xauusd', 3600), 3600); w = t + 3600 <= now; r = rsi(a[w][-400:, 3])
+        if len(r) > 2 and MEM.get('h') is not None:
+            if r[-1] < 30 <= r[-2]: ev.append('RSI یک‌ساعتهٔ طلا رفت زیر ۳۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
+            if r[-1] > 70 >= r[-2]: ev.append('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
+        MEM['h'] = h
+    for u in U:
+        try: checkone(u, now, p, ev)
+        except Exception as e: LERR['user'] = '%s: %s' % (type(e).__name__, str(e)[:80])
+    if p: MEM['p'] = p[1]
+def level(kind, per):
+    if (kind, per) not in TICK: TICK[kind, per] = G['pivots'].gold(kind, per)
+    return TICK[kind, per]
+def checkone(u, now, p, ev):
+    K = {x['k'] for x in u.a}; fire = u.fire
     if p and 'p' in MEM:
         a, b = MEM['p'], p[1]; lo, hi = min(a, b), max(a, b)
-        for x in list(ALERTS):
-            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): ALERTS.remove(x); fire('طلا %s %.2f رفت%s. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', b))
-        for x in [x for x in ALERTS if x['k'] == 'pivot' and a != b]:
-            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, L = G['pivots'].gold(kind, per); m = MEM.setdefault('hit%s%s' % (kind, per), [0, set()])
+        for x in list(u.a):
+            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): u.a.remove(x); fire('طلا %s %.2f رفت%s. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', b))
+        for x in [x for x in u.a if x['k'] == 'pivot' and a != b]:
+            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, L = level(kind, per); m = u.mem.setdefault('hit%s%s' % (kind, per), [0, set()])
             if m[0] != d: m[0] = d; m[1] = set()
             q = [(n, v) for n, v in L if lo < v <= hi and n not in m[1]]; m[1] |= {n for n, _ in q}
             if q: fire('طلا به %s پیوت %s %s رسید، %s. قیمت الان: %.2f' % (' و '.join('%s (%.2f)' % z for z in q), KN[kind], PN[per], 'از پایین' if b > a else 'از بالا', b))      # one message even when several levels are crossed at once
-    if p: MEM['p'] = p[1]
-    h = int(now // 3600)
-    if 'rsi' in K and p and MEM.get('h') != h:
-        t, a = tip(*G['bars']('xauusd', 3600), 3600); w = t + 3600 <= now; r = rsi(a[w][-400:, 3])
-        if len(r) > 2 and MEM.get('h') is not None:
-            if r[-1] < 30 <= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت زیر ۳۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
-            if r[-1] > 70 >= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
-        MEM['h'] = h
-    G['news'].alerts(K, fire)
-    if 'pvsend' in K: G['pivots'].auto()
+    if 'rsi' in K: [fire(x) for x in ev]
+    G['news'].alerts(K, u)
+    if 'pvsend' in K: G['pivots'].auto(u)
     if 'news' in K:
-        S = MEM.setdefault('news', set())
+        S = u.mem.setdefault('news', set())
         for k, v in list(G['CAL'].items()):
             if v['i'] == 'High' and v['c'] == 'USD' and 0 < v['t'] - now <= 900 and k not in S: S.add(k); fire('%d دقیقه تا خبر مهم آمریکا: %s%s' % (round((v['t'] - now) / 60), G['news'].calfa(v['x']) or v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
-def edit(j):
+def edit(j, u=OWNER):
     with LK:
-        k = j.get('k')
-        if j.get('del') is not None: ALERTS[:] = [x for x in ALERTS if x['id'] != j['del']]
-        elif k == 'test': return tg('سلام! هشدارهای طلا وصل است.')
-        elif k == 'person': person(j); return True
-        elif k == 'say':
-            if not tg(str(j.get('x', ''))[:3500] or '-'): raise ValueError('تلگرام وصل نیست')
+        k = j.get('k'); A = u.a
+        if j.get('del') is not None: A[:] = [x for x in A if x['id'] != j['del']]
+        elif k == 'person' and u.own: person(j); return True
+        elif k in ('test', 'say', 'sendpv'):
+            if not u.own:           # visitors: one message every 5 seconds, 30 an hour, only to themselves
+                q = u.mem.setdefault('rate', []); now = time.time(); q[:] = [t for t in q if t > now - 3600]
+                if len(q) >= 30 or (q and now - q[-1] < 5): raise ValueError('کمی صبر کن و دوباره بزن')
+                q.append(now)
+            x = 'سلام! هشدارهای طلا وصل است.' if k == 'test' else G['pivots'].message(j) if k == 'sendpv' else str(j.get('x', ''))[:3500] or '-'
+            if not u.send(x): raise ValueError('به تلگرام نرفت. وصل بودن تلگرام را در صفحهٔ هشدار ببین')
             return True
-        elif k == 'sendpv': G['pivots'].send(j); return True
-        elif k in ('above', 'below', 'pivot', 'pvsend', 'rsi', 'news', 'brk', 'report') and len(ALERTS) < 50:
-            x = {'id': int(time.time() * 1000), 'k': k}
+        elif k in ('above', 'below', 'pivot', 'pvsend', 'rsi', 'news', 'brk', 'report'):
+            x = {'id': max([int(time.time() * 1000)] + [z['id'] + 1 for z in A]), 'k': k}
             if k in ('above', 'below'):
                 x['v'] = float(j['v']); x['n'] = re.sub(r'[^\w\s()‌]', '', str(j.get('n', '')))[:50]; p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
                 if not p[1] * .3 < x['v'] < p[1] * 3: raise ValueError('قیمت درست نیست')
@@ -159,15 +188,24 @@ def edit(j):
             elif k in ('pivot', 'pvsend'):
                 if j.get('kind') not in (G['pivots'].METH + ['all'] * (k == 'pvsend')) or j.get('per') not in PERS: raise ValueError('bad input')
                 x.update(kind=j['kind'], per=j['per'], **({'last': int(span(int(time.time()), j['per'])[0])} if k == 'pvsend' else {}))
-                if any(a['k'] == k and (a.get('kind', 'classic'), a.get('per', 'D')) == (x['kind'], x['per']) for a in ALERTS): return True
-            elif any(a['k'] == k for a in ALERTS): return True
-            ALERTS.append(x)
+                if any(a['k'] == k and (a.get('kind', 'classic'), a.get('per', 'D')) == (x['kind'], x['per']) for a in A): return True
+            elif any(a['k'] == k for a in A): return True
+            if len(A) >= (50 if u.own else 20): raise ValueError('تعداد هشدارها پر است؛ اول یکی را پاک کن')
+            A.append(x)
         else: raise ValueError('bad input')
         store(); return True
-def pubstate(): p = price(); return {'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'join': joinlink()}
-def state(): p = price(); return {'join': joinlink(), 'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'a': ALERTS, 'log': LOG[:30], 'subs': [[k, v['n'], v['ok']] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
+def now(): p = price(); return {'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'join': joinlink()}
+def mine(key, j=None):              # what a visitor sees and changes: only their own things
+    k = bykey(key)
+    if not k: return {**now(), 'linked': False, 'err': {}}
+    if j is not None:
+        if j.get('k') == 'leave': SUBS.pop(k, None); MEMS.pop(k, None); store(); tosub(k, 'قطع شد. دیگر پیامی نمی‌آید.'); return {**now(), 'linked': False, 'err': {}}
+        edit(j, user(k))
+    v = SUBS.get(k)
+    return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': v['a'], 'log': v['log'], 'tg': True} if v else {})}
+def state(): return {**now(), 'a': ALERTS, 'log': LOG[:30], 'subs': [[k, v['n'], v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
 def load():
-    try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update(j.get('subs', {})); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', '')
+    try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update({k: {'a': first(), 'log': [], **v} for k, v in j.get('subs', {}).items()}); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', '')
     except Exception: pass
 def loop():
     while True:

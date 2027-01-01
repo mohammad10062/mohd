@@ -42,14 +42,14 @@ def text(r, kind, name):
     L.append('از روی: باز %.*f، بالا %.*f، پایین %.*f، بسته %.*f' % sum(((d, v) for v in r['ohlc']), ()))
     if not r['man']: L.append('%s: %.*f' % ('قیمت الان' if r['live'] else 'آخرین قیمت', d, r['p']))
     return '\n'.join(L)
-def send(j):
+def message(j):
     k = j.get('kind'); q = {x: j.get(x) for x in ('s', 'per', 'at', 'o', 'h', 'l', 'c') if j.get(x) is not None}
     if k != 'all' and k not in METH: raise ValueError('bad input')
     n = re.sub(r'[^\w\s/()‌&-]', '', str(j.get('name', '')))[:40]
-    if not live.tg(text(get(q), k, n or 'طلا')): raise ValueError('به تلگرام نرفت. وصل بودن تلگرام را در صفحهٔ هشدار ببین')
+    return text(get(q), k, n or 'طلا')
 def gold(kind, per): r = source('xauusd', per); L = calc(*r['ohlc'])[kind]; return r['cur'][0], [(n, L[n]) for n in ROWS if n in L]
-def auto():                          # send the levels when a new period begins
-    for x in [x for x in live.ALERTS if x['k'] == 'pvsend']:
+def auto(u):                          # send the levels when a new period begins
+    for x in [x for x in u.a if x['k'] == 'pvsend']:
         c, _ = live.span(int(time.time()), x['per']); wait = 60 if x['per'] in live.SEC else 1500
         if int(c) > x['last'] and time.time() - c > wait and (live.price() or x['per'] not in live.SEC):
-            x['last'] = int(c); live.fire(text(get({'per': x['per']}), x['kind'], 'طلا'))
+            x['last'] = int(c); u.fire(text(get({'per': x['per']}), x['kind'], 'طلا'))

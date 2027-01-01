@@ -246,7 +246,7 @@ def warm():
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 GATE = threading.BoundedSemaphore(4)      # visitors share at most four requests at a time
-OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news'}
+OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report'}
 class H(BaseHTTPRequestHandler):
     pub, timeout = False, 40
     def log_message(self, *a): pass
@@ -257,7 +257,13 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_POST(self):               # the custom header keeps other websites from sending this
         try:
-            if self.pub or self.headers.get('X-Gold') != '1' or not self.path.endswith('/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
+            if self.headers.get('X-Gold') != '1' or not self.path.endswith('/mine' if self.pub else '/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
+            if self.pub:
+                j = json.loads(self.rfile.read(min(20000, int(self.headers.get('Content-Length', 0))))); k = self.headers.get('X-Key', '')
+                if not isinstance(j, dict) or not live.bykey(k): raise ValueError('اول تلگرامت را وصل کن')
+                if not GATE.acquire(timeout=25): raise ValueError('سرور الان شلوغ است؛ کمی بعد دوباره بزن')
+                try: return self.out(200, json.dumps(live.mine(k, j)).encode(), 'application/json')
+                finally: GATE.release()
             live.edit(json.loads(self.rfile.read(min(20000, int(self.headers.get('Content-Length', 0)))))); self.out(200, json.dumps(live.state()).encode(), 'application/json')
         except Exception as e: self.out(400, json.dumps({'error': str(e)[:150]}).encode(), 'application/json')
     def do_GET(self):
@@ -276,7 +282,8 @@ class H(BaseHTTPRequestHandler):
             if p == 'market.js': return self.out(200, open(HERE + '/market.js', 'rb').read(), 'text/javascript; charset=utf-8')
             if p == 'market': return self.out(200, json.dumps(market.page(q.get('tf', 'D'))).encode(), 'application/json')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
-            if p == 'live' and self.pub: return self.out(200, json.dumps(live.pubstate()).encode(), 'application/json')
+            if p == 'mine' and self.pub: return self.out(200, json.dumps(live.mine(self.headers.get('X-Key', ''))).encode(), 'application/json')
+            if p == 'live' and self.pub: return self.out(200, json.dumps(live.now()).encode(), 'application/json')
             if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY, *((604800, 2592000) if p == 'bars' else ())): raise ValueError('bad input')
             if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': {} if self.pub else ERR, 'pub': self.pub}
             elif p == 'bars': r = window(s, tf, float(q.get('to', 4e9)), max(1, min(3000, int(q.get('n', 800)))), q.get('fwd') == '1')
