@@ -274,7 +274,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
             elif p == 'report': r = {'x': news.report()}
             elif p == 'live': r = live.state()
-            elif p == 'allpiv': r = live.allpiv(pk(q)[0])
+            elif p == 'allpiv': r = live.allpiv(pk(q)[0], float(q.get('at', 0)))
             elif p == 'pivots': r = live.pivots(*pk(q), float(q.get('to', 4e9)))
             elif p == 'strat':
                 n, d = q.get('n'), q.get('trend') == '1'

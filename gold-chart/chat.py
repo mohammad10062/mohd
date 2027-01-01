@@ -38,8 +38,8 @@ def parse(raw):
     o['side'] = -1 if re.search('ریزش|سقوط|افت', q) else 1 if re.search('رشد|صعود|جهش', q) else 0
     if ev: o['event'] = ev
     if mk: o['market'] = mk
-    if 'date' in o: i = 'day'
-    elif re.search('پیوت|پیووت|pivot|فلور|floor|حمایت|مقاومت', q): i = 'pivot'
+    if re.search('پیوت|پیووت|pivot|فلور|floor|حمایت|مقاومت', q): i = 'pivot'
+    elif 'date' in o: i = 'day'
     elif c: i = 'cond'
     elif re.search('تیتر|اخبار|خبر', q) and not ev and not mk: i = 'news'
     elif re.search('چه ساعت|کدام ساعت|کدوم ساعت|چه روز|کدام روز|کدوم روز|روزهای هفته|ساعت ?ها', q): i = 'hours'
@@ -103,7 +103,7 @@ def answer(o):
         L.append('در بعضی بازه‌ها فرقش با معمول از شانس بیشتر است، ولی تضمین نیست.' if any(diff) else 'فرقش با حالت معمول در حد شانس است؛ یعنی این نشانه به‌تنهایی کمک خاصی نکرده.')
         K = [link(t[x], tf, '%s: ۵ کندل بعد %s' % (fd(t[x]), P(Y[x, 1]))) for x in e[::-1][:4]]
     elif i == 'pivot':
-        lv = G['live']; kind, per = o.get('kind', 'classic'), o.get('per', 'D'); d, e, V, src = lv.today(kind, per); p = lv.price(); hm = lambda t: fd(t + 7200) if per not in lv.SEC else fd(t + 14400) + pd.to_datetime(t + 14400, unit='s').strftime(' ساعت %H:%M دبی'); L.append('سطح‌های پیوت %s %s، بازهٔ %s (از روی بازهٔ %s):' % (lv.KN[kind], lv.PN[per], hm(d), hm(src))); L.append('مقاومت‌ها: R1 %.2f، R2 %.2f، R3 %.2f' % tuple(V[4:])); L.append('پیوت: %.2f' % V[3]); L.append('حمایت‌ها: S1 %.2f، S2 %.2f، S3 %.2f' % tuple(V[2::-1]))
+        lv = G['live']; kind, per = o.get('kind', 'classic'), o.get('per', 'D'); at = pd.Timestamp(o['date']).timestamp() + 43200 if o.get('date') else pd.Timestamp(y, 6, 15).timestamp() if y and per == 'Y' else None; d, e, V, src = lv.today(kind, per, at); p = None if at else lv.price(); hm = lambda t: fd(t + 7200) if per not in lv.SEC else fd(t + 14400) + pd.to_datetime(t + 14400, unit='s').strftime(' ساعت %H:%M دبی'); L.append('سطح‌های پیوت %s %s، بازهٔ %s (از روی بازهٔ %s):' % (lv.KN[kind], lv.PN[per], hm(d), hm(src))); L.append('مقاومت‌ها: R1 %.2f، R2 %.2f، R3 %.2f' % tuple(V[4:])); L.append('پیوت: %.2f' % V[3]); L.append('حمایت‌ها: S1 %.2f، S2 %.2f، S3 %.2f' % tuple(V[2::-1]))
         if p: L.append('قیمت زنده %.2f است، یعنی %s پیوت.' % (p[1], 'بالای' if p[1] > V[3] else 'زیر'))
         L.append('این‌که معامله با این سطح‌ها در گذشته سود داده یا نه، در صفحهٔ «استراتژی» است.')
     elif i == 'now':

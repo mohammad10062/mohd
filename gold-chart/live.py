@@ -49,17 +49,21 @@ def series(per, to=4e9):
     else: t, a = tip(*G['bars']('xauusd', 3600), 3600); t, a = (t, a) if per != 'D' else (t[-60000:], a[-60000:]) if to > t[-1] else (t, a)
     return cut(t, a, per)[:3]
 def today(kind='classic', per='D', now=None):  # levels of the period that is open now
-    s, e, a = series(per); c, ce = (int(v) for v in span(int(now or time.time()), per)); i = int(np.searchsorted(s, c)) - 1; return c, ce, levels(*a[i, 1:4], kind), int(s[i])
+    s, e, a = series(per, now + 2 * DAY if now else 4e9); c, ce = (int(v) for v in span(int(now or time.time()), per)); i = int(np.searchsorted(s, c)) - 1
+    if i < 0: raise ValueError('برای این تاریخ دیتا ندارم')
+    return c, ce, levels(*a[i, 1:4], kind), int(s[i])
 def pivots(kind, per, to, n=400):
     s, e, a = series(per, to); k = int(np.searchsorted(s, to)); out = [[int(s[j]), int(e[j])] + [round(float(v), 2) for v in levels(*a[j - 1, 1:4], kind)] for j in range(max(1, k - n), min(len(s), k + 1))]
     c, ce, L, src = today(kind, per); L = [round(float(v), 2) for v in L]
     if to > time.time() and (not out or c > out[-1][0]): out.append([c, ce] + L)
     return {'d': out, 'now': {'day': c, 'end': ce, 'src': src, 'L': L}}
-def allpiv(kind):                   # every period side by side, and the levels closest to the price
+def allpiv(kind, at=0):                   # every period side by side, and the levels closest to the price
     o = {}
-    for per in PERS: c, e, L, _ = today(kind, per); o[per] = {'day': c, 'end': e, 'L': [round(float(v), 2) for v in L]}
-    p = price(); q = p[1] if p else float(tip(*G['bars']('xauusd', 300), 300)[1][-1, 3]); Z = sorted((v, per, n) for per in ('D', 'W', 'M', 'Y') for n, v in zip(NM, o[per]['L']))
-    return {'p': round(q, 2), 'live': bool(p), 'per': o, 'up': [z for z in Z if z[0] > q][:5], 'dn': [z for z in Z if z[0] <= q][:-6:-1]}
+    at = at if 0 < at < time.time() - DAY else 0; B, A = tip(*G['bars']('xauusd', 300), 300); stop = at + DAY / 2 if at else 4e9
+    for per in PERS:
+        c, e, L, _ = today(kind, per, at or None); i, j = np.searchsorted(B, [c, e]); z = A[i:j]; o[per] = {'day': c, 'end': e, 'L': [round(float(v), 2) for v in L], 'hit': [bool(len(z) and z[:, 2].min() <= v <= z[:, 1].max()) for v in L]}      # levels the price has touched in that period
+    p = None if at else price(); q = p[1] if p else float(A[max(0, int(np.searchsorted(B, stop)) - 1), 3]); Z = sorted((v, per, n) for per in ('D', 'W', 'M', 'Y') for n, v in zip(NM, o[per]['L']))
+    return {'p': round(q, 2), 'live': bool(p), 'at': at, 'per': o, 'up': [z for z in Z if z[0] > q][:5], 'dn': [z for z in Z if z[0] <= q][:-6:-1]}
 def tg(text):
     tok, chat = os.environ.get('TG_TOKEN'), os.environ.get('TG_CHAT')
     if not tok or not chat: return False
