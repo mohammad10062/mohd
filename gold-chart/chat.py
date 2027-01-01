@@ -147,13 +147,13 @@ def answer(o):
         L.append('تازه‌ترین تیترهای مهم برای طلا:'); K = [{'u': x['l'], 'x': (x.get('fa') or x['x']) + ' · ' + x['s']} for x in v]
     else: L = ['این‌ها را می‌توانی بپرسی:', 'وقتی دلار محکم بالا رفت طلا چه کرد؟', 'واکنش طلا به تورم از ۲۰۲۲', 'وقتی RSI زیر ۳۰ رفت بعدش چه شد؟', 'طلا در ۲۰۲۰ چقدر رشد کرد؟', 'بزرگ‌ترین ریزش‌های ۲۰۱۳', 'روز 2020/3/16 چه شد؟', 'طلا چه ساعتی بیشتر حرکت می‌کند؟', 'وضعیت الان طلا چیست؟']
     return L, K
-def reply(raw, prev):
+def reply(raw, prev, model=True):
     raw = raw[:300]; o = parse(raw); via = 'data'
     try: old = {k: v for k, v in json.loads(prev or '{}').items() if (k == 'i' and v in INT) or (k == 'market' and v in MK) or (k == 'event' and v in EVK) or (k == 'cond' and v in CO)}
     except Exception: old = {}
     q = norm(raw); short = len(q.split()) <= 6
     if old and (('i' not in o and (o.get('year') or o.get('tf'))) or (o.get('i') == 'perf' and short and re.search('چطور|چی|از |فقط', q) and old.get('i') in ('market', 'event', 'cond', 'big', 'hours'))): o = {**old, **{k: v for k, v in o.items() if k != 'i' and v}}
-    if 'i' not in o:
+    if 'i' not in o and model:
         try: m = ask_model(raw); via = 'model'; o = {**o, **{k: v for k, v in m.items() if v}}
         except Exception as e: print('MODEL', type(e).__name__, str(e)[:100], flush=True)
     need = {'market': 'market', 'event': 'event', 'cond': 'cond', 'perf': 'year', 'day': 'date'}.get(o.get('i'))

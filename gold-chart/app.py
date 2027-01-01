@@ -245,7 +245,10 @@ def warm():
         try: market.snap(s, *base(s)); READY.add(s); trim()
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
+GATE = threading.BoundedSemaphore(4)      # visitors share at most four requests at a time
+OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news'}
 class H(BaseHTTPRequestHandler):
+    pub, timeout = False, 40
     def log_message(self, *a): pass
     def out(self, code, body, ct):
         import gzip
@@ -254,18 +257,28 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_POST(self):               # the custom header keeps other websites from sending this
         try:
-            if self.headers.get('X-Gold') != '1' or not self.path.endswith('/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
-            live.edit(json.loads(self.rfile.read(min(2000, int(self.headers.get('Content-Length', 0)))))); self.out(200, json.dumps(live.state()).encode(), 'application/json')
+            if self.pub or self.headers.get('X-Gold') != '1' or not self.path.endswith('/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
+            live.edit(json.loads(self.rfile.read(min(20000, int(self.headers.get('Content-Length', 0)))))); self.out(200, json.dumps(live.state()).encode(), 'application/json')
         except Exception as e: self.out(400, json.dumps({'error': str(e)[:150]}).encode(), 'application/json')
     def do_GET(self):
+        if not self.pub: return self.page()
+        if not GATE.acquire(timeout=25): return self.out(503, '{"error":"سرور الان شلوغ است؛ کمی بعد دوباره بزن"}'.encode(), 'application/json')
+        w = market.WANT[0]
+        try: self.page()
+        finally:
+            if market.WANT[0] != w and w < time.time() - 1800: market.WANT[0] = w      # visitors do not start extra downloads
+            GATE.release()
+    def page(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path.rsplit('/', 1)[-1]
         try:
             if p in ('', 'index.html'): return self.out(200, open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
+            if self.pub and p not in OPEN: return self.out(404, b'{}', 'application/json')
             if p == 'market.js': return self.out(200, open(HERE + '/market.js', 'rb').read(), 'text/javascript; charset=utf-8')
             if p == 'market': return self.out(200, json.dumps(market.page(q.get('tf', 'D'))).encode(), 'application/json')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
+            if p == 'live' and self.pub: return self.out(200, json.dumps(live.pubstate()).encode(), 'application/json')
             if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY, *((604800, 2592000) if p == 'bars' else ())): raise ValueError('bad input')
-            if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': ERR}
+            if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': {} if self.pub else ERR, 'pub': self.pub}
             elif p == 'bars': r = window(s, tf, float(q.get('to', 4e9)), max(1, min(3000, int(q.get('n', 800)))), q.get('fwd') == '1')
             elif p == 'react': r = react(max(3600, tf), len(READY))
             elif p == 'detail': r = detail(s, max(3600, tf))
@@ -273,7 +286,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'hours': r = hours(y)
             elif p == 'similar': r = similar(max(3600, tf), float(q.get('to', 4e9)))
             elif p == 'exam': r = exam(max(3600, tf), len(READY))
-            elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
+            elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''), not self.pub)
             elif p == 'report': r = {'x': news.report()}
             elif p == 'live': r = live.state()
             elif p == 'symbol': r = market.symbol(s)
@@ -293,10 +306,12 @@ class H(BaseHTTPRequestHandler):
                 now = time.time(); r = {'news': news.withgold(L), 'terr': news.TERR, 'cal': sorted(({**v, 'fa': news.calfa(v['x'])} for v in list(CAL.values()) if now - 43200 < v['t'] < now + 8 * DAY and v['i'] in ('High', 'Medium')), key=lambda v: v['t']), 'err': NERR}
             else: return self.out(404, b'{}', 'application/json')
             self.out(200, json.dumps(r).encode(), 'application/json')
-        except BrokenPipeError: pass
-        except Exception as e: self.out(400, json.dumps({'error': '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
+        except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
+        except Exception as e: self.out(400, json.dumps({'error': 'این بخش الان جواب نداد' if self.pub and not isinstance(e, ValueError) else '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
     import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = globals(); globals()['chat'] = chat
+    live.load()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
     threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator)]
+    P = type('P', (H,), {'pub': True}); threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PUBPORT', 8491))), P).serve_forever, daemon=True).start()      # read-only copy for other people
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()
