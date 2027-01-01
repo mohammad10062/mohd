@@ -210,7 +210,7 @@ def cal(raw):
     for e in json.loads(raw):
         t = int(datetime.fromisoformat(e['date']).timestamp()); yield '%d|%s|%s' % (t, e['country'], e['title']), {'t': t, 'x': str(e['title'])[:120], 'c': str(e['country']), 'i': str(e['impact']), 'f': str(e.get('forecast') or ''), 'p': str(e.get('previous') or '')}
 def save(n, d):
-    os.makedirs(STATE, exist_ok=True); p = '%s/%s.json' % (STATE, n); open(p + '.tmp', 'w').write(json.dumps(d, ensure_ascii=False)); os.replace(p + '.tmp', p)
+    os.makedirs(STATE, exist_ok=True); p = '%s/%s.json' % (STATE, n); open(p + '.tmp', 'w').close(); os.chmod(p + '.tmp', 0o600); open(p + '.tmp', 'w').write(json.dumps(d, ensure_ascii=False)); os.replace(p + '.tmp', p)
 def newsloop():
     for n, d in (('news', NEWS), ('calendar', CAL)):
         try: d.update(json.load(open('%s/%s.json' % (STATE, n))))
@@ -257,12 +257,13 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_POST(self):               # the custom header keeps other websites from sending this
         try:
-            if self.headers.get('X-Gold') != '1' or not self.path.endswith('/mine' if self.pub else '/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
+            if self.headers.get('X-Gold') != '1' or not self.path.endswith(('/mine', '/login') if self.pub else '/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
             if self.pub:
                 j = json.loads(self.rfile.read(min(20000, int(self.headers.get('Content-Length', 0))))); k = self.headers.get('X-Key', '')
-                if not isinstance(j, dict) or not live.bykey(k): raise ValueError('اول تلگرامت را وصل کن')
+                enter = self.path.endswith('/login')
+                if not isinstance(j, dict) or not (enter or live.bykey(k)): raise ValueError('اول تلگرامت را وصل کن')
                 if not GATE.acquire(timeout=25): raise ValueError('سرور الان شلوغ است؛ کمی بعد دوباره بزن')
-                try: return self.out(200, json.dumps(live.mine(k, j)).encode(), 'application/json')
+                try: return self.out(200, json.dumps(live.login(j, k) if enter else live.mine(k, j)).encode(), 'application/json')
                 finally: GATE.release()
             live.edit(json.loads(self.rfile.read(min(20000, int(self.headers.get('Content-Length', 0)))))); self.out(200, json.dumps(live.state()).encode(), 'application/json')
         except Exception as e: self.out(400, json.dumps({'error': str(e)[:150]}).encode(), 'application/json')

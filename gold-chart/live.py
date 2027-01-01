@@ -1,5 +1,5 @@
 # Live gold price, intraday bars, pivot levels and alerts
-import csv, glob, hashlib, json, os, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import csv, glob, hashlib, hmac, json, os, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import numpy as np, pandas as pd
 G = {}; DAY = 86400; SPOT = []; EXTRA, VER, LERR = {}, {}, {}; LOG, ALERTS = [], []; LK = threading.Lock()
 LIVE = ['xauusd', 'eurusd', 'usdjpy', 'xagusd']; URL = 'https://xaus.com/api/v1/spot'
@@ -89,6 +89,28 @@ def digest(key): return hashlib.sha256(key.encode()).hexdigest()
 def bykey(key):                     # a browser proves who it is with the secret it sent through Telegram
     if not re.fullmatch('[0-9a-f]{32}', key or ''): return None
     d = digest(key); return next((k for k, v in list(SUBS.items()) if v['ok'] and d in v.get('key', [])), None)
+def hashpw(p, salt): return hashlib.scrypt(p.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
+FAIL = {}                           # wrong passwords in the last 15 minutes
+def tries(n, top):
+    q = FAIL.setdefault(n, []); q[:] = [t for t in q if t > time.time() - 900]
+    if len(FAIL) > 2000: FAIL.clear()
+    if len(q) >= top: raise ValueError('چند بار اشتباه شد. ۱۵ دقیقه صبر کن، یا با دکمهٔ تلگرام وارد شو')
+def account(k, j, key):             # choose or change the user name and password of a connected person
+    u, p = str(j.get('u', '')).strip().lower(), str(j.get('p', ''))
+    if not re.fullmatch(r'[a-z0-9_.]{3,20}', u): raise ValueError('یوزر باید ۳ تا ۲۰ حرف انگلیسی یا عدد باشد')
+    if not 8 <= len(p) <= 100: raise ValueError('پسورد باید دست‌کم ۸ حرف باشد')
+    if u in p.lower() or len(set(p)) < 4: raise ValueError('این پسورد خیلی ساده است')
+    salt = secrets.token_hex(16); h = hashpw(p, salt)
+    with LK:
+        if any(v.get('u') == u for x, v in list(SUBS.items()) if x != k): raise ValueError('این یوزر را کس دیگری گرفته است')
+        SUBS[k].update(u=u, salt=salt, pw=h, key=[digest(key)])      # other browsers have to sign in again
+    store(); tosub(k, 'یوزر و پسورد صفحهٔ طلا ثبت شد. یوزر: %s\nاگر کار تو نبود، در همین ربات /stop را بزن.' % u)
+def login(j, key):
+    u, p = str(j.get('u', '')).strip().lower()[:40], str(j.get('p', ''))[:100]; tries(u, 5); tries('*', 100)
+    if not re.fullmatch('[0-9a-f]{32}', key or ''): raise ValueError('مرورگرت اجازهٔ ذخیره نمی‌دهد؛ با Chrome یا Safari باز کن')
+    k, v = next(((k, v) for k, v in list(SUBS.items()) if v.get('u') == u and v.get('pw') and v['ok']), (None, {'salt': '00' * 16, 'pw': ''}))
+    if not hmac.compare_digest(hashpw(p, v['salt']), v['pw']): FAIL[u].append(time.time()); FAIL['*'].append(time.time()); raise ValueError('یوزر یا پسورد درست نیست')
+    FAIL.pop(u, None); v['key'] = ([x for x in v.get('key', []) if x != digest(key)] + [digest(key)])[-5:]; store(); tosub(k, 'یک ورود تازه به صفحهٔ طلا با یوزر %s انجام شد. اگر تو نبودی، پسوردت را در صفحهٔ «هشدار» عوض کن.' % u); return mine(key)
 def first(): return [{'id': 1, 'k': 'pivot', 'kind': 'classic', 'per': 'D'}, {'id': 2, 'k': 'news'}]      # what a new person starts with
 def who(c): return re.sub(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]', '', ' '.join(str(c.get(z) or '') for z in ('first_name', 'last_name'))).strip()[:40] + (' @' + c['username'] if c.get('username') else '')
 def joinlink(): return 'https://t.me/%s?start=%s' % (BOT[0], CODE[0]) if BOT[0] and CODE[0] else ''
@@ -109,7 +131,7 @@ def people():
                     if not v and len(SUBS) >= 50: bot('sendMessage', chat_id=k, text='ظرفیت پر است.'); continue
                     new = not v; was = v and v['ok']
                     if new: v = SUBS[k] = {'n': who(c) or k, 'ok': False, 'a': first(), 'log': []}
-                    if z and z[1] == CODE[0] and z[2]: v['key'] = (v.get('key', []) + [digest(z[2])])[-3:]      # up to three browsers
+                    if z and z[1] == CODE[0] and z[2]: v['key'] = (v.get('key', []) + [digest(z[2])])[-5:]      # up to five browsers
                     if good: v['ok'] = True
                     if good and not was: bot('sendMessage', chat_id=k, text='وصل شد. به صفحهٔ طلا برگرد و هشدارهای خودت را انتخاب کن؛ فقط همان‌ها برایت می‌آید. فعلاً پیوت روزانه و ۱۵ دقیقه قبل از خبر مهم روشن است. این‌ها خبر و سطح قیمت است، نه پیشنهاد خرید و فروش. برای قطع کردن /stop را بزن.'); tg('%s به ربات وصل شد و هشدارهای خودش را می‌گیرد. اگر نمی‌خواهی، در صفحهٔ «هشدار» قطعش کن.' % v['n'])
                     elif good and z[2]: bot('sendMessage', chat_id=k, text='این مرورگر هم وصل شد. هشدارهایت همان‌هاست.')
@@ -200,10 +222,12 @@ def mine(key, j=None):              # what a visitor sees and changes: only thei
     if not k: return {**now(), 'linked': False, 'err': {}}
     if j is not None:
         if j.get('k') == 'leave': SUBS.pop(k, None); MEMS.pop(k, None); store(); tosub(k, 'قطع شد. دیگر پیامی نمی‌آید.'); return {**now(), 'linked': False, 'err': {}}
-        edit(j, user(k))
+        if j.get('k') == 'account': account(k, j, key)
+        elif j.get('k') == 'logout': SUBS[k]['key'] = [x for x in SUBS[k].get('key', []) if x != digest(key)]; store(); return {**now(), 'linked': False, 'err': {}}
+        else: edit(j, user(k))
     v = SUBS.get(k)
-    return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': v['a'], 'log': v['log'], 'tg': True} if v else {})}
-def state(): return {**now(), 'a': ALERTS, 'log': LOG[:30], 'subs': [[k, v['n'], v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
+    return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': v['a'], 'log': v['log'], 'u': v.get('u', ''), 'tg': True} if v else {})}
+def state(): return {**now(), 'a': ALERTS, 'log': LOG[:30], 'subs': [[k, v['n'] + (' (یوزر: ' + v['u'] + ')' if v.get('u') else ''), v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
 def load():
     try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update({k: {'a': first(), 'log': [], **v} for k, v in j.get('subs', {}).items()}); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', '')
     except Exception: pass
