@@ -55,6 +55,11 @@ def pivots(kind, per, to, n=400):
     c, ce, L, src = today(kind, per); L = [round(float(v), 2) for v in L]
     if to > time.time() and (not out or c > out[-1][0]): out.append([c, ce] + L)
     return {'d': out, 'now': {'day': c, 'end': ce, 'src': src, 'L': L}}
+def allpiv(kind):                   # every period side by side, and the levels closest to the price
+    o = {}
+    for per in PERS: c, e, L, _ = today(kind, per); o[per] = {'day': c, 'end': e, 'L': [round(float(v), 2) for v in L]}
+    p = price(); q = p[1] if p else float(tip(*G['bars']('xauusd', 300), 300)[1][-1, 3]); Z = sorted((v, per, n) for per in ('D', 'W', 'M', 'Y') for n, v in zip(NM, o[per]['L']))
+    return {'p': round(q, 2), 'live': bool(p), 'per': o, 'up': [z for z in Z if z[0] > q][:5], 'dn': [z for z in Z if z[0] <= q][:-6:-1]}
 def tg(text):
     tok, chat = os.environ.get('TG_TOKEN'), os.environ.get('TG_CHAT')
     if not tok or not chat: return False

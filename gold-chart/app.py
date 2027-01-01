@@ -29,6 +29,7 @@ def read(f):
     a = np.column_stack([d[low[pre + x]].to_numpy('float64') for x in ('open', 'high', 'low', 'close')])
     ok = np.isfinite(t) & (a > 0).all(1); t = t[ok].astype('int64'); a = a[ok]; k = np.argsort(t, kind='stable'); return t[k], a[k]
 def group(t, a, tf):
+    if tf > DAY: s, _, b, _, _ = live.cut(t, a, 'W' if tf == 604800 else 'M'); return s + 7200, b
     key = (t + 7200) // DAY if tf == DAY else t // tf      # trading day starts 22:00 UTC
     i = np.flatnonzero(np.r_[True, key[1:] != key[:-1]]); j = np.r_[i[1:], len(t)] - 1
     return key[i] * tf, np.column_stack([a[i, 0], np.maximum.reduceat(a[:, 1], i), np.minimum.reduceat(a[:, 2], i), a[j, 3]])
@@ -261,7 +262,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if p in ('', 'index.html'): return self.out(200, open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
-            if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY): raise ValueError('bad input')
+            if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY, *((604800, 2592000) if p == 'bars' else ())): raise ValueError('bad input')
             if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': ERR}
             elif p == 'bars': r = window(s, tf, float(q.get('to', 4e9)), max(1, min(3000, int(q.get('n', 800)))), q.get('fwd') == '1')
             elif p == 'react': r = react(max(3600, tf), len(READY))
@@ -273,6 +274,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
             elif p == 'report': r = {'x': news.report()}
             elif p == 'live': r = live.state()
+            elif p == 'allpiv': r = live.allpiv(pk(q)[0])
             elif p == 'pivots': r = live.pivots(*pk(q), float(q.get('to', 4e9)))
             elif p == 'strat':
                 n, d = q.get('n'), q.get('trend') == '1'
