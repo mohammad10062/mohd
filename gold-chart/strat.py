@@ -24,8 +24,8 @@ def prep_(per, today):
     y0 = FROM.get(per, 2008); t0 = int(pd.Timestamp(y0, 1, 1).timestamp())
     if per in FROM: q = [G['read'](f) for y, f in G['files']('xauusd') if y >= y0]; t, a = np.concatenate([x[0] for x in q]), np.concatenate([x[1] for x in q]); t, u = np.unique(t, return_index=True); a = a[u]; step = 60
     else: t, a = G['bars']('xauusd', 300); step = 300
-    s, e, b, i, j = live.cut(t, a, per); ema = pd.Series(b[:, 3]).ewm(span=50, adjust=False).mean().to_numpy(); n = j - i; full = np.median(n); k = np.arange(1, len(s) - 1)      # without the unfinished last period
-    k = k[(s[k] >= t0) & (n[k] >= .4 * full) & (n[k - 1] >= .4 * full) & (b[k - 1, 1] > b[k - 1, 2]) & ((s[k] == e[k - 1]) | (per not in live.SEC))]
+    s, e, b, i, j = live.cut(t, a, per); ema = pd.Series(b[:, 3]).ewm(span=50, adjust=False).mean().to_numpy(); n = j - i; full = np.median(n); k = np.arange(1, len(s)); done = e[-1] <= time.time() and e[-1] - t[-1] < (900 if per in live.SEC else 4 * DAY); k = k if done else k[:-1]      # the last period only when it is finished
+    k = k[(s[k] >= t0 - 7200) & (n[k] >= .4 * full) & (n[k - 1] >= .4 * full) & (b[k - 1, 1] > b[k - 1, 2]) & ((s[k] == e[k - 1]) | (per not in live.SEC))]
     return {'t': t, 'a': a, 'i': i[k], 'j': j[k], 'hlc': b[k - 1, 1:4].T, 'up': np.where(b[k - 1, 3] > ema[k - 1], 1, -1), 'o': b[k, 0], 'hi': b[k, 1], 'lo': b[k, 2], 'y': pd.to_datetime(s[k] + 7200, unit='s').year, 'y0': y0}
 def pivot(name, kind, per, trend, shift=None):
     R = []; X = prep(per); t, a = X['t'], X['a']; H, Lw, C = X['hlc']; V = live.levels(H, Lw, C, kind)
