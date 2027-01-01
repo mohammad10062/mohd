@@ -95,21 +95,30 @@ def tries(n, top):
     q = FAIL.setdefault(n, []); q[:] = [t for t in q if t > time.time() - 900]
     if len(FAIL) > 2000: FAIL.clear()
     if len(q) >= top: raise ValueError('چند بار اشتباه شد. ۱۵ دقیقه صبر کن، یا با دکمهٔ تلگرام وارد شو')
-def account(k, j, key):             # choose or change the user name and password of a connected person
+PEND = {}                           # accounts chosen on the page that still wait for Start in Telegram
+def newpw(j, k=None, mark=None):
     u, p = str(j.get('u', '')).strip().lower(), str(j.get('p', ''))
-    if not re.fullmatch(r'[a-z0-9_.]{3,20}', u): raise ValueError('یوزر باید ۳ تا ۲۰ حرف انگلیسی یا عدد باشد')
+    if not re.fullmatch(r'[a-z0-9_.]{3,20}', u): raise ValueError('یوزر باید ۳ تا ۲۰ حرف باشد: فقط حرف انگلیسی، عدد، نقطه یا _')
     if not 8 <= len(p) <= 100: raise ValueError('پسورد باید دست‌کم ۸ حرف باشد')
-    if u in p.lower() or len(set(p)) < 4: raise ValueError('این پسورد خیلی ساده است')
-    salt = secrets.token_hex(16); h = hashpw(p, salt)
-    with LK:
-        if any(v.get('u') == u for x, v in list(SUBS.items()) if x != k): raise ValueError('این یوزر را کس دیگری گرفته است')
-        SUBS[k].update(u=u, salt=salt, pw=h, key=[digest(key)])      # other browsers have to sign in again
-    store(); tosub(k, 'یوزر و پسورد صفحهٔ طلا ثبت شد. یوزر: %s\nاگر کار تو نبود، در همین ربات /stop را بزن.' % u)
+    if u in p.lower() or len(set(p)) < 4: raise ValueError('این پسورد خیلی ساده است؛ یوزر داخلش نباشد و حرف‌هایش متفاوت باشد')
+    for d in [d for d, v in list(PEND.items()) if v['t'] < time.time() - 3600]: PEND.pop(d, None)
+    if any(v.get('u') == u for x, v in list(SUBS.items()) if x != k) or any(v['u'] == u for d, v in list(PEND.items()) if d != mark): raise ValueError('این یوزر را کس دیگری گرفته است؛ یکی دیگر بنویس')
+    salt = secrets.token_hex(16); return {'u': u, 'salt': salt, 'pw': hashpw(p, salt)}
+def register(j, key):               # step one: the name and password; step two is Start in Telegram
+    if not re.fullmatch('[0-9a-f]{32}', key or ''): raise ValueError('مرورگرت اجازهٔ ذخیره نمی‌دهد؛ با Chrome یا Safari باز کن')
+    if bykey(key): return mine(key, {**j, 'k': 'account'})
+    tries('new', 60); d = digest(key); x = newpw(j, mark=d); FAIL['new'].append(time.time())
+    if len(PEND) >= 200: raise ValueError('سرور الان شلوغ است؛ کمی بعد دوباره بزن')
+    PEND[d] = {**x, 't': time.time()}; return mine(key)
+def account(k, j, key):             # choose or change the user name and password of a connected person
+    x = newpw(j, k); SUBS[k].update(x, key=[digest(key)])      # other browsers have to sign in again
+    store(); tosub(k, 'یوزر و پسورد صفحهٔ طلا ثبت شد. یوزر: %s\nاگر کار تو نبود، در همین ربات /stop را بزن.' % x['u'])
 def login(j, key):
+    if j.get('new'): return register(j, key)
     u, p = str(j.get('u', '')).strip().lower()[:40], str(j.get('p', ''))[:100]; tries(u, 5); tries('*', 100)
     if not re.fullmatch('[0-9a-f]{32}', key or ''): raise ValueError('مرورگرت اجازهٔ ذخیره نمی‌دهد؛ با Chrome یا Safari باز کن')
     k, v = next(((k, v) for k, v in list(SUBS.items()) if v.get('u') == u and v.get('pw') and v['ok']), (None, {'salt': '00' * 16, 'pw': ''}))
-    if not hmac.compare_digest(hashpw(p, v['salt']), v['pw']): FAIL[u].append(time.time()); FAIL['*'].append(time.time()); raise ValueError('یوزر یا پسورد درست نیست')
+    if not hmac.compare_digest(hashpw(p, v['salt']), v['pw']): FAIL[u].append(time.time()); FAIL['*'].append(time.time()); raise ValueError('یوزر یا پسورد درست نیست. اگر هنوز حساب نداری، «ساختن حساب تازه» را بزن')
     FAIL.pop(u, None); v['key'] = ([x for x in v.get('key', []) if x != digest(key)] + [digest(key)])[-5:]; store(); tosub(k, 'یک ورود تازه به صفحهٔ طلا با یوزر %s انجام شد. اگر تو نبودی، پسوردت را در صفحهٔ «هشدار» عوض کن.' % u); return mine(key)
 def first(): return [{'id': 1, 'k': 'pivot', 'kind': 'classic', 'per': 'D'}, {'id': 2, 'k': 'news'}]      # what a new person starts with
 def who(c): return re.sub(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]', '', ' '.join(str(c.get(z) or '') for z in ('first_name', 'last_name'))).strip()[:40] + (' @' + c['username'] if c.get('username') else '')
@@ -123,18 +132,21 @@ def people():
             if not BOT[0]: BOT[0] = (bot('getMe') or {}).get('username', '')
             for u in bot('getUpdates', offset=off, timeout=25) or []:
                 off = u['update_id'] + 1; m = u.get('message') or {}; c = m.get('chat') or {}; k = str(c.get('id', '')); x = str(m.get('text', '')).strip().lower()
-                if c.get('type') != 'private' or not k or k == os.environ['TG_CHAT']: continue
+                me = k == os.environ['TG_CHAT']
+                if c.get('type') != 'private' or not k or (me and not x.startswith(('/start ' + CODE[0], '/stop'))): continue
                 if x.startswith('/stop'):
                     if SUBS.pop(k, None): store(); bot('sendMessage', chat_id=k, text='قطع شد. دیگر پیامی نمی‌آید.')
                 else:
                     z = re.fullmatch('/start ([0-9a-f]{12})(?:-([0-9a-f]{32}))?', x); good = bool(z and z[1] == CODE[0] and k not in BAN); v = SUBS.get(k)
                     if not v and len(SUBS) >= 50: bot('sendMessage', chat_id=k, text='ظرفیت پر است.'); continue
                     new = not v; was = v and v['ok']
-                    if new: v = SUBS[k] = {'n': who(c) or k, 'ok': False, 'a': first(), 'log': []}
+                    if new: v = SUBS[k] = {'n': who(c) or k, 'ok': False, 'a': [] if me else first(), 'log': []}      # the owner already gets the alerts of the private page
                     if z and z[1] == CODE[0] and z[2]: v['key'] = (v.get('key', []) + [digest(z[2])])[-5:]      # up to five browsers
                     if good: v['ok'] = True
-                    if good and not was: bot('sendMessage', chat_id=k, text='وصل شد. به صفحهٔ طلا برگرد و هشدارهای خودت را انتخاب کن؛ فقط همان‌ها برایت می‌آید. فعلاً پیوت روزانه و ۱۵ دقیقه قبل از خبر مهم روشن است. این‌ها خبر و سطح قیمت است، نه پیشنهاد خرید و فروش. برای قطع کردن /stop را بزن.'); tg('%s به ربات وصل شد و هشدارهای خودش را می‌گیرد. اگر نمی‌خواهی، در صفحهٔ «هشدار» قطعش کن.' % v['n'])
-                    elif good and z[2]: bot('sendMessage', chat_id=k, text='این مرورگر هم وصل شد. هشدارهایت همان‌هاست.')
+                    w = PEND.pop(digest(z[2]), None) if good and z[2] else None
+                    if w: v.update(u=w['u'], salt=w['salt'], pw=w['pw'])
+                    if good and not was: bot('sendMessage', chat_id=k, text='وصل شد.' + (' یوزرت: %s.' % v['u'] if v.get('u') else '') + ' به صفحهٔ طلا برگرد و هشدارهای خودت را انتخاب کن؛ فقط همان‌ها برایت می‌آید.' + ('' if me else ' فعلاً پیوت روزانه و ۱۵ دقیقه قبل از خبر مهم روشن است.') + ' این‌ها خبر و سطح قیمت است، نه پیشنهاد خرید و فروش. برای قطع کردن /stop را بزن.'); me or tg('%s به ربات وصل شد و هشدارهای خودش را می‌گیرد. اگر نمی‌خواهی، در صفحهٔ «هشدار» قطعش کن.' % v['n'])
+                    elif good and z[2]: bot('sendMessage', chat_id=k, text='این مرورگر هم وصل شد. هشدارهایت همان‌هاست.' + (' یوزرت: %s' % v['u'] if v.get('u') else ''))
                     elif new: bot('sendMessage', chat_id=k, text='درخواستت ثبت شد. اگر صاحب ربات تأیید کند، هشدارهای طلا برایت می‌آید. برای انصراف /stop را بزن.'); tg('%s می‌خواهد به ربات وصل شود. برای تأیید، صفحهٔ «هشدار» برنامه را باز کن.' % v['n'])
                     store()
         except Exception as e: LERR['bot'] = type(e).__name__; time.sleep(30)
@@ -219,7 +231,7 @@ def edit(j, u=OWNER):
 def now(): p = price(); return {'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'join': joinlink()}
 def mine(key, j=None):              # what a visitor sees and changes: only their own things
     k = bykey(key)
-    if not k: return {**now(), 'linked': False, 'err': {}}
+    if not k: w = PEND.get(digest(key or '')); return {**now(), 'linked': False, 'err': {}, 'pend': w['u'] if w else ''}
     if j is not None:
         if j.get('k') == 'leave': SUBS.pop(k, None); MEMS.pop(k, None); store(); tosub(k, 'قطع شد. دیگر پیامی نمی‌آید.'); return {**now(), 'linked': False, 'err': {}}
         if j.get('k') == 'account': account(k, j, key)
