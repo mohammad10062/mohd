@@ -19,7 +19,7 @@ def page(h):
 F, ports = [], {'8490', '8491', '11434', '22'}; print('BAZI HAYE OMOOMI:')
 for p, h in sorted(H.items()):
     ports |= set(re.findall(r':(\d+)', h.get('Proxy') or ''))
-    if p.strip('/') in ('gold', 'nishapur', 'man'): continue
+    if p.strip('/') in ('gold', 'nishapur', 'man', 'marpelle'): continue
     q = p.rstrip('/') + '/'
     try: t, body = page(h)
     except Exception as e: print('  ', q, 'BAZ NASHOD', type(e).__name__); t, body = '', False
@@ -36,8 +36,8 @@ for x in L:
     try: t, body = look('http://127.0.0.1:' + x)
     except Exception: continue
     if t or body: print('  ', 'port', x, '=', t or '(bedoone esm)', '<<< POLICE' if RX.search(t) else '(police dakhelesh hast)' if body else '')
-a = json.dumps([list(x) for x in P[:4]], ensure_ascii=False).replace('<', '\\u003c'); h = open(src, encoding='utf-8').read(); i = h.index('/*POLICE*/'); j = h.index('/*END*/'); open(dst, 'w', encoding='utf-8').write(h[:i] + a + h[j + 7:])
-print('DAR SAFHE:', ' , '.join(q for q, _ in P[:4]))
+a = json.dumps([list(x) for x in P[:4]], ensure_ascii=False).replace('<', '\\u003c'); h = open(src, encoding='utf-8').read(); h = h.replace('/*MP*/0/*MP*/', '1' if any(p.strip('/') == 'marpelle' for p in H) else '0'); i = h.index('/*POLICE*/'); j = h.index('/*END*/'); open(dst, 'w', encoding='utf-8').write(h[:i] + a + h[j + 7:])
+print('DAR SAFHE:', ' , '.join([q for q, _ in P[:4]] + ['/marpelle/'] * any(p.strip('/') == 'marpelle' for p in H)))
 PY
 tailscale funnel --bg --https=10000 --set-path=/man $D >/dev/null
 H=$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
