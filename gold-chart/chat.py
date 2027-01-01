@@ -34,12 +34,12 @@ def parse(raw):
     elif re.search('تقاطع|golden|death', q): c = 'cross_dn' if dn or 'مرگ' in q else 'cross_up'
     elif re.search('میانگین|مووینگ|ema|sma', q): c = 'e200_dn' if dn else 'e200_up'
     if c: o['cond'] = c
-    if re.search('پیوت|پیووت|pivot|حمایت|مقاومت', q): o['per'] = next((k for k, w in (('Y', 'سالانه|سالیانه|سال '), ('M', 'ماهانه|ماهیانه|ماه '), ('W', 'هفتگی|هفته'), ('15m', '15'), ('30m', '30|نیم ساعت'), ('4h', '(4|چهار) ?ساعت'), ('1h', 'ساعت')) if re.search(w, q)), 'D'); o['kind'] = next((k for k, w in (('fib', 'فیبو|fib'), ('cam', 'کاماری|cam'), ('wood', 'وودی|wood')) if re.search(w, q)), 'classic')
+    if re.search('پیوت|پیووت|pivot|فلور|floor|حمایت|مقاومت', q): o['per'] = next((k for k, w in (('Y', 'سالانه|سالیانه|سال '), ('M', 'ماهانه|ماهیانه|ماه '), ('W', 'هفتگی|هفته'), ('15m', '15'), ('30m', '30|نیم ساعت'), ('4h', '(4|چهار) ?ساعت'), ('1h', 'ساعت')) if re.search(w, q)), 'D'); o['kind'] = next((k for k, w in (('fib', 'فیبو|fib'), ('cam', 'کاماری|cam'), ('wood', 'وودی|wood')) if re.search(w, q)), 'classic')
     o['side'] = -1 if re.search('ریزش|سقوط|افت', q) else 1 if re.search('رشد|صعود|جهش', q) else 0
     if ev: o['event'] = ev
     if mk: o['market'] = mk
     if 'date' in o: i = 'day'
-    elif re.search('پیوت|پیووت|pivot|حمایت|مقاومت', q): i = 'pivot'
+    elif re.search('پیوت|پیووت|pivot|فلور|floor|حمایت|مقاومت', q): i = 'pivot'
     elif c: i = 'cond'
     elif re.search('تیتر|اخبار|خبر', q) and not ev and not mk: i = 'news'
     elif re.search('چه ساعت|کدام ساعت|کدوم ساعت|چه روز|کدام روز|کدوم روز|روزهای هفته|ساعت ?ها', q): i = 'hours'

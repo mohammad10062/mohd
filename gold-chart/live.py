@@ -28,7 +28,7 @@ def tip(t, a, tf):                  # put the live price on the end of the bars
     return np.concatenate([t, g]), np.concatenate([a, b])
 def price(): return SPOT[-1] if SPOT and time.time() - SPOT[-1][0] < 600 else None
 KINDS = ('classic', 'fib', 'cam', 'wood'); SEC = {'15m': 900, '30m': 1800, '1h': 3600, '4h': 14400}; PERS = (*SEC, 'D', 'W', 'M', 'Y')
-KN = {'classic': 'کلاسیک', 'fib': 'فیبوناچی', 'cam': 'کاماریلا', 'wood': 'وودی'}; PN = {'15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', 'D': 'روزانه', 'W': 'هفتگی', 'M': 'ماهانه', 'Y': 'سالانه'}
+KN = {'classic': 'فلور (کلاسیک)', 'fib': 'فیبوناچی', 'cam': 'کاماریلا', 'wood': 'وودی'}; PN = {'15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', 'D': 'روزانه', 'W': 'هفتگی', 'M': 'ماهانه', 'Y': 'سالانه'}
 def levels(h, l, c, kind='classic'):  # S3 S2 S1 P R1 R2 R3, from the finished period before
     p = (h + l + 2 * c) / 4 if kind == 'wood' else (h + l + c) / 3; r = h - l
     if kind == 'fib': return np.array([p - r, p - .618 * r, p - .382 * r, p, p + .382 * r, p + .618 * r, p + r])
