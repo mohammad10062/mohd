@@ -30,6 +30,7 @@ def pivot(name, kind, trend, shift=None):
             if name == 'pv_bounce': E, T, S, lim = (S1, P, S2, True) if s > 0 else (R1, P, R2, True)
             elif name == 'pv_break': E, T, S, lim = (R1, R2, P, False) if s > 0 else (S1, S2, P, False)
             else: E, T, S, lim = (P, R1, S1, False) if s > 0 else (P, S1, R1, False)
+            if s * (T - E) <= 0 or s * (E - S) <= 0: continue      # Camarilla levels can sit on the wrong side of P
             r = one(o, h, l, c, E, T, S, lim) if s > 0 else one(-o, -l, -h, -c, -E, -T, -S, lim)
             if r: i, f, x = r; R.append((int(t[i]), s, 100 * (x - f) / abs(f)))
     return R
