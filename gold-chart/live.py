@@ -75,7 +75,8 @@ def tg(text):
     except Exception as e: LERR['telegram'] = type(e).__name__; return False
 class User:                         # one person with their own alerts, log and memory
     def __init__(self, a, log, send, own=True): self.a, self.log, self.send, self.own, self.mem = a, log, send, own, {}
-    def fire(self, text): self.log.insert(0, {'t': int(time.time()), 'x': text, 'tg': bool(self.send(text))}); del self.log[60 if self.own else 15:]; store()
+    mute = False
+    def fire(self, text): self.log.insert(0, {'t': int(time.time()), 'x': text, 'tg': not self.mute and bool(self.send(text)), **({'mute': 1} if self.mute else {})}); del self.log[60 if self.own else 15:]; store()
 MEMS, TICK, LAST = {}, {}, {}
 def tosub(k, text):
     try: bot('sendMessage', chat_id=k, text=text); return True
@@ -168,13 +169,7 @@ def rsi(c, n=14):
     d = pd.Series(c).diff(); f = lambda s: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); u, v = f(d.clip(lower=0)), f(-d.clip(upper=0)); return (100 * u / (u + v)).to_numpy()
 MEM = {}
 def check():
-    now = time.time(); p = price(); TICK.clear(); U = [OWNER] + [user(k) for k, v in list(SUBS.items()) if v['ok']]; ev = []; h = int(now // 3600)
-    if p and MEM.get('h') != h:
-        t, a = tip(*G['bars']('xauusd', 3600), 3600); w = t + 3600 <= now; r = rsi(a[w][-400:, 3])
-        if len(r) > 2 and MEM.get('h') is not None:
-            if r[-1] < 30 <= r[-2]: ev.append('RSI یک‌ساعتهٔ طلا رفت زیر ۳۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
-            if r[-1] > 70 >= r[-2]: ev.append('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
-        MEM['h'] = h
+    now = time.time(); p = price(); TICK.clear(); U = [OWNER] + [user(k) for k, v in list(SUBS.items()) if v['ok']]; ev = []
     for u in U:
         try: checkone(u, now, p, ev)
         except Exception as e: LERR['user'] = '%s: %s' % (type(e).__name__, str(e)[:80])
@@ -182,24 +177,110 @@ def check():
 def level(kind, per):
     if (kind, per) not in TICK: TICK[kind, per] = G['pivots'].gold(kind, per)
     return TICK[kind, per]
+CLOSE = {}
+def closes(tf):                     # closes of finished gold bars
+    sec = SEC.get(tf, DAY); t, a = tip(*G['bars']('xauusd', sec), sec) if sec < DAY else cut(*tip(*G['bars']('xauusd', 3600), 3600), 'D')[0:3:2]; w = t + sec <= time.time(); t, a = t[w][-600:], a[w][-600:]; return int(t[-1]), a[:, 3]
+def tickcloses(tf):
+    if ('c', tf) not in TICK: TICK['c', tf] = closes(tf)
+    return TICK['c', tf]
+def label(x):                       # one line that says what an alert does
+    k, every = x['k'], '، هر بار' if x.get('rep') else ''
+    if k in ('above', 'below'): return 'طلا %s %g%s%s' % ('بالای' if k == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', every)
+    if k == 'step': return 'هر %g دلار تغییر قیمت طلا' % x['v']
+    if k == 'move': return 'حرکت %g٪ یا بیشتر در %s' % (x['v'], {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']])
+    if k in ('pivot', 'pvsend'):
+        n = 'پیوت %s %s' % ('همهٔ نوع‌ها' if x.get('kind') == 'all' else KN[x.get('kind', 'classic')], PN[x.get('per', 'D')]); lv = '، فقط ' + ' '.join(x['lv']) if x.get('lv') else ''
+        return 'فرستادن %s با شروع هر بازه' % n if k == 'pvsend' else {'touch': 'رسیدن به ', 'near': 'نزدیک شدن (%g٪) به ' % x.get('d', .1), 'close': 'بسته شدن کندل %s آن‌طرف ' % PN[x.get('tf', '1h')]}[x.get('md', 'touch')] + n + lv + every
+    if k == 'rsi': return 'شاخص RSI کندل %s، زیر %g یا بالای %g' % (PN[x.get('tf', '1h')], x.get('lo', 30), x.get('hi', 70))
+    if k == 'news': return '%d دقیقه قبل از خبر %s %s' % (x.get('m', 15), 'خیلی مهم' if x.get('imp', 'H') == 'H' else 'مهم و خیلی مهم', 'همهٔ کشورها' if x.get('all') else 'آمریکا')
+    if k == 'brk': return 'تیترهای تازهٔ طلا، حداکثر هر %d دقیقه' % x.get('m', 30)
+    if k == 'report': return 'گزارش روزانه، ساعت %d دبی' % x.get('h', 8)
+    if k == 'sig': return 'نشانهٔ استراتژی %s، %s' % (G['lib'].S[x['st']][1], PN[x['tf']])
+    if k == 'quiet': return 'سکوت از ساعت %d تا %d دبی' % (x['a'], x['b'])
+    return k
 def checkone(u, now, p, ev):
-    K = {x['k'] for x in u.a}; fire = u.fire
-    if p and 'p' in MEM:
-        a, b = MEM['p'], p[1]; lo, hi = min(a, b), max(a, b)
-        for x in list(u.a):
-            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): u.a.remove(x); fire('طلا %s %.2f رفت%s. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', b))
-        for x in [x for x in u.a if x['k'] == 'pivot' and a != b]:
-            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, L = level(kind, per); m = u.mem.setdefault('hit%s%s' % (kind, per), [0, set()])
-            if m[0] != d: m[0] = d; m[1] = set()
-            q = [(n, v) for n, v in L if lo < v <= hi and n not in m[1]]; m[1] |= {n for n, _ in q}
-            if q: fire('طلا به %s پیوت %s %s رسید، %s. قیمت الان: %.2f' % (' و '.join('%s (%.2f)' % z for z in q), KN[kind], PN[per], 'از پایین' if b > a else 'از بالا', b))      # one message even when several levels are crossed at once
-    if 'rsi' in K: [fire(x) for x in ev]
-    G['news'].alerts(K, u)
-    if 'pvsend' in K: G['pivots'].auto(u)
-    if 'news' in K:
-        S = u.mem.setdefault('news', set())
-        for k, v in list(G['CAL'].items()):
-            if v['i'] == 'High' and v['c'] == 'USD' and 0 < v['t'] - now <= 900 and k not in S: S.add(k); fire('%d دقیقه تا خبر مهم آمریکا: %s%s' % (round((v['t'] - now) / 60), G['news'].calfa(v['x']) or v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
+    fire = u.fire; M = u.mem; dub = time.gmtime(now + 14400).tm_hour; q = next((x for x in u.a if x['k'] == 'quiet'), None); u.mute = bool(q and ((q['a'] <= dub < q['b']) if q['a'] < q['b'] else (dub >= q['a'] or dub < q['b'])))
+    gap = lambda key, s: now - M.get(key, 0) >= s
+    b = p[1] if p else None; a = MEM.get('p') if p else None; lo, hi = (min(a, b), max(a, b)) if a else (0, 0)
+    for x in list(u.a):
+        k = x['k']; id_ = x['id']
+        if k in ('above', 'below') and a:
+            if x.get('rep'): hit = (a < x['v'] <= b) if k == 'above' else (b <= x['v'] < a); hit = hit and gap(('p', id_), 300)
+            else: hit = b >= x['v'] if k == 'above' else b <= x['v']
+            if hit: M['p', id_] = now; x.get('rep') or u.a.remove(x); fire('طلا %s %.2f رفت%s. قیمت الان: %.2f' % ('بالای' if k == 'above' else 'زیر', x['v'], ' (' + x['n'] + ')' if x.get('n') else '', b))
+        elif k == 'step' and b:
+            z = M.setdefault(('s', id_), b)
+            if abs(b - z) >= x['v']: M['s', id_] = b; fire('طلا %.2f دلار %s رفت: از %.2f به %.2f' % (abs(b - z), 'بالا' if b > z else 'پایین', z, b))
+        elif k == 'move' and b and gap(('m', id_), x['m'] * 60):
+            z = next((v for t, v in list(SPOT) if t >= now - x['m'] * 60), None)
+            if z is None or SPOT[0][0] > now - x['m'] * 60: t, A = tip(*G['bars']('xauusd', 300), 300); i = int(np.searchsorted(t, now - x['m'] * 60)) - 1; z = A[i, 3] if i >= 0 and now - x['m'] * 60 - t[i] < 1800 else None
+            if z and abs(b / z - 1) * 100 >= x['v']: M['m', id_] = now; fire('حرکت تند طلا: %+.2f%% در %s. قیمت الان: %.2f' % (100 * (b / z - 1), {15: '۱۵ دقیقه', 60: '۱ ساعت', 240: '۴ ساعت', 1440: '۱ روز'}[x['m']], b))
+        elif k == 'pivot' and (a or x.get('md') == 'close'):
+            kind, per, md = x.get('kind', 'classic'), x.get('per', 'D'), x.get('md', 'touch'); d, L = level(kind, per); L = [z for z in L if not x.get('lv') or z[0] in x['lv']]; m = M.setdefault(('hit', id_), [0, {}])
+            if m[0] != d: m[0] = d; m[1] = {}
+            free = lambda n: n not in m[1] or (x.get('rep') and now - m[1][n] >= 300)
+            if md == 'touch': q = [(n, v) for n, v in L if lo < v <= hi and a != b and free(n)]; say = 'رسید، %s' % ('از پایین' if b > a else 'از بالا')
+            elif md == 'near': e = x.get('d', .1) / 100; q = [(n, v) for n, v in L if abs(b / v - 1) <= e < abs(a / v - 1) and free(n)]; say = 'نزدیک شد'
+            else:
+                t, c = tickcloses(x.get('tf', '1h')); z = M.setdefault(('cl', id_), t); q = []; say = ''
+                if t > z and len(c) > 1: M['cl', id_] = t; q = [(n, v) for n, v in L if min(c[-2], c[-1]) < v <= max(c[-2], c[-1]) and free(n)]; say = 'رد شد و کندل %s %s بسته شد' % (PN[x.get('tf', '1h')], 'بالایش' if c[-1] > c[-2] else 'پایینش')
+            for n, _ in q: m[1][n] = now
+            if q: fire('طلا %s %s پیوت %s %s %s. قیمت الان: %.2f' % ('از' if md == 'close' else 'به', ' و '.join('%s (%.2f)' % z for z in q), KN[kind], PN[per], say, b or c[-1]))      # one message even when several levels are crossed at once
+        elif k == 'rsi':
+            tf = x.get('tf', '1h'); t, c = tickcloses(tf); z = M.setdefault(('r', id_), t)
+            if t > z:
+                M['r', id_] = t; r = rsi(c[-400:])
+                if len(r) > 20 and r[-1] < x.get('lo', 30) <= r[-2]: fire('شاخص RSI کندل %s طلا رفت زیر %g (%.0f). قیمت: %.2f' % (PN[tf], x.get('lo', 30), r[-1], c[-1]))
+                elif len(r) > 20 and r[-1] > x.get('hi', 70) >= r[-2]: fire('شاخص RSI کندل %s طلا رفت بالای %g (%.0f). قیمت: %.2f' % (PN[tf], x.get('hi', 70), r[-1], c[-1]))
+        elif k == 'news':
+            S = M.setdefault(('n', id_), set())
+            for z, v in list(G['CAL'].items()):
+                if (v['i'] == 'High' or (v['i'] == 'Medium' and x.get('imp') == 'M')) and (x.get('all') or v['c'] == 'USD') and 0 < v['t'] - now <= x.get('m', 15) * 60 and z not in S: S.add(z); fire('%d دقیقه تا خبر %s%s: %s%s' % (max(1, round((v['t'] - now) / 60)), 'خیلی مهم' if v['i'] == 'High' else 'مهم', ' آمریکا' if v['c'] == 'USD' else ' ' + v['c'], G['news'].calfa(v['x']) or v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
+    G['news'].alerts(u)
+    if any(x['k'] == 'pvsend' for x in u.a): G['pivots'].auto(u)
+    if any(x['k'] == 'sig' for x in u.a): G['lib'].alerts(u)
+def num(v, lo, hi):
+    v = float(v)
+    if not lo <= v <= hi: raise ValueError('عدد باید بین %g و %g باشد' % (lo, hi))
+    return v
+def make(j):                        # check a new alert and keep only known fields
+    k = j.get('k'); x = {'k': k}; rep = {'rep': 1} if j.get('rep') else {}
+    if k in ('above', 'below'):
+        v = float(j['v']); n = re.sub(r'[^\w\s()‌]', '', str(j.get('n', '')))[:50]; p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
+        if not p[1] * .3 < v < p[1] * 3: raise ValueError('قیمت درست نیست')
+        if not rep and (k == 'above') == (v <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
+        x.update(v=v, **({'n': n} if n else {}), **rep)
+    elif k == 'step': x['v'] = num(j['v'], 1, 1000)
+    elif k == 'move':
+        x['v'] = num(j['v'], .05, 20); x['m'] = int(j['m'])
+        if x['m'] not in (15, 60, 240, 1440): raise ValueError('bad input')
+    elif k in ('pivot', 'pvsend'):
+        if j.get('kind') not in (G['pivots'].METH + ['all'] * (k == 'pvsend')) or j.get('per') not in PERS: raise ValueError('bad input')
+        x.update(kind=j['kind'], per=j['per'])
+        if k == 'pvsend': x['last'] = int(span(int(time.time()), j['per'])[0])
+        else:
+            lv = [n for n in G['pivots'].ROWS if n in (j.get('lv') or [])]; md = j.get('md', 'touch')
+            if md not in ('touch', 'near', 'close'): raise ValueError('bad input')
+            if j['kind'] == 'demark' and lv and not set(lv) & {'R1', 'S1'}: raise ValueError('دیمارک فقط R1 و S1 دارد')
+            x.update({'md': md}, **({'lv': lv} if lv else {}), **rep)
+            if md == 'near': x['d'] = num(j.get('d', .1), .01, 2)
+            if md == 'close': x['tf'] = j.get('tf', '1h')
+            if md == 'close' and x['tf'] not in ('15m', '1h', '4h', 'D'): raise ValueError('bad input')
+    elif k == 'rsi':
+        x.update(tf=j.get('tf', '1h'), lo=num(j.get('lo', 30), 1, 60), hi=num(j.get('hi', 70), 40, 99))
+        if x['tf'] not in ('15m', '1h', '4h', 'D') or x['lo'] >= x['hi']: raise ValueError('عدد پایین باید از بالا کوچک‌تر باشد')
+    elif k == 'news': x.update(m=int(num(j.get('m', 15), 5, 120)), imp='M' if j.get('imp') == 'M' else 'H', all=int(bool(j.get('all'))))
+    elif k == 'brk': x['m'] = int(num(j.get('m', 30), 10, 720))
+    elif k == 'report': x['h'] = int(num(j.get('h', 8), 0, 23))
+    elif k == 'quiet':
+        x.update(a=int(num(j['a'], 0, 23)), b=int(num(j['b'], 0, 23)))
+        if x['a'] == x['b']: raise ValueError('شروع و پایان یکی است')
+    elif k == 'sig':
+        x.update(st=j.get('st'), tf=j.get('tf'))
+        if x['st'] not in G['lib'].S or x['tf'] not in G['lib'].TF or (G['lib'].S[x['st']][0] == 'time' and x['tf'] in ('4h', 'D')): raise ValueError('bad input')
+        x['last'] = G['lib'].current(x['st'], x['tf'])[0]
+    else: raise ValueError('bad input')
+    return x
 def edit(j, u=OWNER):
     with LK:
         k = j.get('k'); A = u.a
@@ -213,33 +294,25 @@ def edit(j, u=OWNER):
             x = 'سلام! هشدارهای طلا وصل است.' if k == 'test' else G['pivots'].message(j) if k == 'sendpv' else str(j.get('x', ''))[:3500] or '-'
             if not u.send(x): raise ValueError('به تلگرام نرفت. وصل بودن تلگرام را در صفحهٔ هشدار ببین')
             return True
-        elif k in ('above', 'below', 'pivot', 'pvsend', 'rsi', 'news', 'brk', 'report'):
-            x = {'id': max([int(time.time() * 1000)] + [z['id'] + 1 for z in A]), 'k': k}
-            if k in ('above', 'below'):
-                x['v'] = float(j['v']); x['n'] = re.sub(r'[^\w\s()‌]', '', str(j.get('n', '')))[:50]; p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
-                if not p[1] * .3 < x['v'] < p[1] * 3: raise ValueError('قیمت درست نیست')
-                if (k == 'above') == (x['v'] <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
-            elif k in ('pivot', 'pvsend'):
-                if j.get('kind') not in (G['pivots'].METH + ['all'] * (k == 'pvsend')) or j.get('per') not in PERS: raise ValueError('bad input')
-                x.update(kind=j['kind'], per=j['per'], **({'last': int(span(int(time.time()), j['per'])[0])} if k == 'pvsend' else {}))
-                if any(a['k'] == k and (a.get('kind', 'classic'), a.get('per', 'D')) == (x['kind'], x['per']) for a in A): return True
-            elif any(a['k'] == k for a in A): return True
+        else:
+            x = make(j)
+            if k in ('quiet', 'report', 'brk'): A[:] = [z for z in A if z['k'] != k]           # only one of these at a time
+            if any(label(z) == label(x) for z in A): return True
             if len(A) >= (50 if u.own else 20): raise ValueError('تعداد هشدارها پر است؛ اول یکی را پاک کن')
-            A.append(x)
-        else: raise ValueError('bad input')
+            A.append({'id': max([int(time.time() * 1000)] + [z['id'] + 1 for z in A]), **x})
         store(); return True
 def now(): p = price(); return {'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'join': joinlink()}
 def mine(key, j=None):              # what a visitor sees and changes: only their own things
     k = bykey(key)
-    if not k: w = PEND.get(digest(key or '')); return {**now(), 'linked': False, 'err': {}, 'pend': w['u'] if w else ''}
+    if not k: w = PEND.get(digest(key or '')); return {'join': joinlink(), 'linked': False, 'err': {}, 'pend': w['u'] if w else ''}      # nothing but the sign-in
     if j is not None:
         if j.get('k') == 'leave': SUBS.pop(k, None); MEMS.pop(k, None); store(); tosub(k, 'قطع شد. دیگر پیامی نمی‌آید.'); return {**now(), 'linked': False, 'err': {}}
         if j.get('k') == 'account': account(k, j, key)
         elif j.get('k') == 'logout': SUBS[k]['key'] = [x for x in SUBS[k].get('key', []) if x != digest(key)]; store(); return {**now(), 'linked': False, 'err': {}}
         else: edit(j, user(k))
     v = SUBS.get(k)
-    return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': v['a'], 'log': v['log'], 'u': v.get('u', ''), 'tg': True} if v else {})}
-def state(): return {**now(), 'a': ALERTS, 'log': LOG[:30], 'subs': [[k, v['n'] + (' (یوزر: ' + v['u'] + ')' if v.get('u') else ''), v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
+    return {**now(), 'linked': bool(v), 'err': {}, **({'n': v['n'], 'a': [{**x, 'x': label(x)} for x in v['a']], 'log': v['log'], 'u': v.get('u', ''), 'tg': True} if v else {})}
+def state(): return {**now(), 'a': [{**x, 'x': label(x)} for x in ALERTS], 'log': LOG[:30], 'subs': [[k, v['n'] + (' (یوزر: ' + v['u'] + ')' if v.get('u') else ''), v['ok'], len(v.get('a', []))] for k, v in SUBS.items()], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
 def load():
     try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log']); SUBS.update({k: {'a': first(), 'log': [], **v} for k, v in j.get('subs', {}).items()}); BAN.update(j.get('ban', [])); CODE[0] = j.get('code', '')
     except Exception: pass

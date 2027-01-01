@@ -4,7 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
-import live, strat, news, pivots, market
+import live, strat, news, pivots, market, lib
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -246,10 +246,18 @@ def warm():
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 GATE = threading.BoundedSemaphore(4)      # visitors share at most four requests at a time
-OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report'}
+OPEN = {'', 'index.html', 'market.js', 'status', 'bars', 'react', 'detail', 'big', 'hours', 'similar', 'exam', 'ask', 'live', 'pivots', 'allpiv', 'calc', 'strat', 'touch', 'symbol', 'corr', 'market', 'events', 'evlist', 'news', 'mine', 'report', 'lib', 'panels.js'}
+FILES = {}
 class H(BaseHTTPRequestHandler):
     pub, timeout = False, 40
     def log_message(self, *a): pass
+    def static(self, name, ct):
+        import gzip, hashlib
+        f = HERE + '/' + name; m = os.path.getmtime(f)
+        if FILES.get(name, (0,))[0] != m: b = gzip.compress(open(f, 'rb').read(), 9); FILES[name] = (m, b, '"%s"' % hashlib.md5(b).hexdigest())
+        _, b, tag = FILES[name]; same = self.headers.get('If-None-Match') == tag; self.send_response(304 if same else 200)
+        for k, v in (('Content-Type', ct), ('ETag', tag), ('Cache-Control', 'no-cache'), ('Vary', 'Accept-Encoding'), *(() if same else (('Content-Encoding', 'gzip'), ('Content-Length', str(len(b)))))): self.send_header(k, v)
+        self.end_headers(); same or self.wfile.write(b)
     def out(self, code, body, ct):
         import gzip
         body = gzip.compress(body, 5); self.send_response(code)
@@ -278,15 +286,16 @@ class H(BaseHTTPRequestHandler):
     def page(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path.rsplit('/', 1)[-1]
         try:
-            if p in ('', 'index.html'): return self.out(200, open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
+            if p in ('', 'index.html'): return self.static('index.html', 'text/html; charset=utf-8')
             if self.pub and p not in OPEN: return self.out(404, b'{}', 'application/json')
-            if p == 'market.js': return self.out(200, open(HERE + '/market.js', 'rb').read(), 'text/javascript; charset=utf-8')
+            if p in ('market.js', 'panels.js'): return self.static(p, 'text/javascript; charset=utf-8')
+            if self.pub and p not in ('mine', 'status') and not live.bykey(self.headers.get('X-Key', '')): return self.out(401, '{"error":"اول وارد حسابت شو"}'.encode(), 'application/json')
             if p == 'market': return self.out(200, json.dumps(market.page(q.get('tf', 'D'))).encode(), 'application/json')
             s = q.get('s', GOLD); tf = int(q.get('tf', 3600)); y = int(q.get('y', 0))
             if p == 'mine' and self.pub: return self.out(200, json.dumps(live.mine(self.headers.get('X-Key', ''))).encode(), 'application/json')
             if p == 'live' and self.pub: return self.out(200, json.dumps(live.now()).encode(), 'application/json')
             if s not in SYMS or tf not in (60, 300, 900, 3600, 14400, DAY, *((604800, 2592000) if p == 'bars' else ())): raise ValueError('bad input')
-            if p == 'status': r = {'syms': SYMS, 'ready': len(READY), 'err': {} if self.pub else ERR, 'pub': self.pub}
+            if p == 'status': r = {'pub': True} if self.pub and not live.bykey(self.headers.get('X-Key', '')) else {'syms': SYMS, 'ready': len(READY), 'err': {} if self.pub else ERR, 'pub': self.pub}
             elif p == 'bars': r = window(s, tf, float(q.get('to', 4e9)), max(1, min(3000, int(q.get('n', 800)))), q.get('fwd') == '1')
             elif p == 'react': r = react(max(3600, tf), len(READY))
             elif p == 'detail': r = detail(s, max(3600, tf))
@@ -306,6 +315,9 @@ class H(BaseHTTPRequestHandler):
                 n, d = q.get('n'), q.get('trend') == '1'
                 if n not in strat.ALL: raise ValueError('bad input')
                 r = strat.run(n, *(pk(q) if n.startswith('pv_') else ('classic', 'D')), d)
+            elif p == 'lib':
+                if q.get('f') not in lib.TF: raise ValueError('bad input')
+                r = lib.table(q['f'], q.get('trend') == '1')
             elif p == 'touch': r = strat.touch(*pk(q))
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
@@ -317,9 +329,9 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
         except Exception as e: self.out(400, json.dumps({'error': 'این بخش الان جواب نداد' if self.pub and not isinstance(e, ValueError) else '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = globals(); globals()['chat'] = chat
+    import chat; chat.G = live.G = strat.G = news.G = pivots.G = market.G = lib.G = globals(); globals()['chat'] = chat
     live.load()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
-    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator)]
+    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, live.people, news.translator, lib.warm)]
     P = type('P', (H,), {'pub': True}); threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PUBPORT', 8491))), P).serve_forever, daemon=True).start()      # read-only copy for other people
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()

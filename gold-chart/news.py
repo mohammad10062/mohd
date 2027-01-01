@@ -54,11 +54,11 @@ def report():
     N = sorted((v for v in list(G['NEWS'].values()) if v['k'] and v['t'] > now - DAY and v.get('fa')), key=lambda v: (-bool(HOT.search(v['x'])), -v['t']))[:5]
     if N: L += ['', 'تیترهای ۲۴ ساعت گذشته:'] + ['• ' + v['fa'] for v in N]
     return '\n'.join(L)
-def alerts(K, u):
-    now = time.time(); M = u.mem; fire = u.fire; M.setdefault('sent', set()); M.setdefault('last', 0)
-    if 'brk' in K and now - M['last'] > 1800:
-        q = sorted((v for v in list(G['NEWS'].values()) if 0 <= now - v['t'] < 5400 and v['l'] not in M['sent'] and (v['s'] == 'Fed' or HOT.search(v['x'])) and ('fa' in v or now - v['t'] > 1500)), key=lambda v: -v['t'])
+def alerts(u):
+    K = {x['k']: x for x in u.a}; now = time.time(); M = u.mem; fire = u.fire; M.setdefault('sent', set()); M.setdefault('last', 0)
+    if 'brk' in K and now - M['last'] > 60 * K['brk'].get('m', 30):
+        q = sorted((v for v in list(G['NEWS'].values()) if 0 <= now - v['t'] < max(5400, 60 * K['brk'].get('m', 30)) and v['l'] not in M['sent'] and (v['s'] == 'Fed' or HOT.search(v['x'])) and ('fa' in v or now - v['t'] > 1500)), key=lambda v: -v['t'])
         if q: M['last'] = now; M['sent'] |= {v['l'] for v in q}; fire('خبر تازهٔ طلا:\n' + '\n'.join('• ' + name(v) for v in q[:5]))
     if 'report' in K:
         d = pd.to_datetime(now + 14400, unit='s'); k = d.strftime('%Y-%m-%d')
-        if d.hour == 8 and d.weekday() < 5 and M.get('day') != k and not any(x['x'].startswith('گزارش طلا') and now - x['t'] < 7200 for x in u.log): M['day'] = k; fire(report())
+        if d.hour == K['report'].get('h', 8) and d.weekday() < 5 and M.get('day') != k and not any(x['x'].startswith('گزارش طلا') and now - x['t'] < 7200 for x in u.log): M['day'] = k; fire(report())
