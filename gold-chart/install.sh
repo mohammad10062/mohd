@@ -3,12 +3,15 @@
 set -e
 D=/opt/gold-chart
 ss -ltn | grep -q ':8490 ' && ! systemctl is-active -q gold-chart && { echo "PORT 8490 MASHGHOOL AST"; exit 1; }
+NP="/opt/Gold-Market-AI-LAB/runtime/node_modules/.bin:$PATH"
 [ -x /root/v/bin/python ] || { echo "/root/v/bin/python NIST"; exit 1; }
 cat > /etc/systemd/system/gold-chart.service <<U
 [Unit]
 Description=Gold chart
 After=network.target
 [Service]
+Environment="PATH=$NP"
+EnvironmentFile=-/etc/gold-chart.env
 ExecStart=/root/v/bin/python -u $D/app.py
 CacheDirectory=gold-chart
 StateDirectory=gold-chart

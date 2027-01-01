@@ -1,0 +1,114 @@
+# Live gold price, intraday bars, pivot levels and alerts
+import csv, glob, json, os, re, shutil, subprocess, tempfile, threading, time, urllib.parse, urllib.request
+import numpy as np, pandas as pd
+G = {}; DAY = 86400; SPOT = []; EXTRA, VER, LERR = {}, {}, {}; LOG, ALERTS = [], []; LK = threading.Lock()
+LIVE = ['xauusd', 'eurusd', 'usdjpy', 'xagusd']; URL = 'https://xaus.com/api/v1/spot'
+NM = ['S3', 'S2', 'S1', 'P', 'R1', 'R2', 'R3']
+def iso(s): return pd.Timestamp(s).timestamp()
+def poll():
+    j = json.loads(G['get'](URL)); p = float(j['spot_usd_oz']); t = iso(j['price_as_of'])
+    if not 100 < p < 100000: raise ValueError('price')
+    last = SPOT[-1] if SPOT else None
+    if last and abs(p / last[1] - 1) > .05 and time.time() - last[0] < 600: raise ValueError('jump')
+    if time.time() - t < 300 and (not last or t > last[0]): SPOT.append((t, p)); del SPOT[:-20000]; return True
+def intraday(s):                    # minutes after the last stored day, from the same source as the stored data
+    t, _ = G['base'](s); day = time.strftime('%Y-%m-%d', time.gmtime(t[-1] + 300)); work = tempfile.mkdtemp(dir=G['CACHE'])
+    try:
+        subprocess.run(['dukascopy-node', '-i', s, '-from', day, '-t', 'm1', '-p', 'bid', '-f', 'csv', '-v', '-bs', '5', '-bp', '1000', '-dir', work], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240, check=True)
+        f = glob.glob(work + '/*.csv'); R = list(csv.DictReader(open(f[0]))) if f else []
+    finally: shutil.rmtree(work, ignore_errors=True)
+    if not R: return
+    tt = np.array([int(float(r['timestamp']) // 1000) if re.fullmatch(r'[\d.]+', r['timestamp']) else int(iso(r['timestamp'])) for r in R]); a = np.array([[float(r[k]) for k in ('open', 'high', 'low', 'close')] for r in R]); w = (tt >= t[-1] + 300) & (a > 0).all(1) & (tt < time.time() - 60)
+    if w.any(): EXTRA[s] = (tt[w], a[w]); VER[s] = VER.get(s, 0) + 1
+def tip(t, a, tf):                  # put the live price on the end of the bars
+    n = EXTRA['xauusd'][0][-1] + 60 if 'xauusd' in EXTRA else 0; n = max(n, t[-1] if len(t) else 0); S = [x for x in list(SPOT) if x[0] >= n]
+    if not S: return t, a
+    x = np.array(S); g, b = G['group'](x[:, 0].astype('int64'), np.repeat(x[:, 1:], 4, 1), tf)
+    if len(t) and g[0] == t[-1]: a = a.copy(); a[-1, 1] = max(a[-1, 1], b[0, 1]); a[-1, 2] = min(a[-1, 2], b[0, 2]); a[-1, 3] = b[0, 3]; g, b = g[1:], b[1:]
+    return np.concatenate([t, g]), np.concatenate([a, b])
+def price(): return SPOT[-1] if SPOT and time.time() - SPOT[-1][0] < 600 else None
+def levels(h, l, c, kind='classic'):
+    p = (h + l + c) / 3; r = h - l
+    if kind == 'fib': return np.array([p - r, p - .618 * r, p - .382 * r, p, p + .382 * r, p + .618 * r, p + r])
+    if kind == 'cam': return np.array([c - r * 1.1 / 4, c - r * 1.1 / 6, c - r * 1.1 / 12, p, c + r * 1.1 / 12, c + r * 1.1 / 6, c + r * 1.1 / 4])
+    return np.array([l - 2 * (h - p), p - r, 2 * p - h, p, 2 * p - l, p + r, h + 2 * (p - l)])
+def days():
+    t, a = tip(*G['bars']('xauusd', DAY), DAY); return t, a
+def nextday(t): t += DAY; return t + {5: 2, 6: 1}.get(pd.Timestamp(t, unit='s').weekday(), 0) * DAY
+def today(kind='classic', now=None): # levels of the session that is open now, or of the next one
+    t, a = days(); k = int(((now or time.time()) + 7200) // DAY * DAY); i = len(t) - 1
+    if t[i] >= k: i -= 1; d = k
+    else: d = k if pd.Timestamp(k, unit='s').weekday() < 5 else nextday(k - DAY)
+    return int(d), levels(*a[i, 1:4], kind), int(t[i])
+def pivots(kind, to, n):
+    t, a = days(); i = max(1, int(np.searchsorted(t, to)) - n); out = [[int(t[j]) - 7200, int(t[j]) + DAY - 7200] + [round(float(v), 2) for v in levels(*a[j - 1, 1:4], kind)] for j in range(i, min(len(t), i + n + 2))]
+    d, L, src = today(kind)
+    if not out or d > out[-1][0] + 7200: out.append([d - 7200, d + DAY - 7200] + [round(float(v), 2) for v in L])
+    return {'d': out, 'now': {'day': d, 'src': src, 'L': [round(float(v), 2) for v in L]}}
+def tg(text):
+    tok, chat = os.environ.get('TG_TOKEN'), os.environ.get('TG_CHAT')
+    if not tok or not chat: return False
+    try:
+        with urllib.request.urlopen(urllib.request.Request('https://api.telegram.org/bot%s/sendMessage' % tok, urllib.parse.urlencode({'chat_id': chat, 'text': text}).encode()), timeout=20) as f: f.read()
+        LERR.pop('telegram', None); return True
+    except Exception as e: LERR['telegram'] = type(e).__name__; return False
+def fire(text): LOG.insert(0, {'t': int(time.time()), 'x': text, 'tg': tg(text)}); del LOG[60:]; store()
+def store(): G['save']('alerts', {'a': ALERTS, 'log': LOG})
+def rsi(c, n=14):
+    d = pd.Series(c).diff(); f = lambda s: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); u, v = f(d.clip(lower=0)), f(-d.clip(upper=0)); return (100 * u / (u + v)).to_numpy()
+MEM = {}
+def check():
+    now = time.time(); p = price(); K = {x['k'] for x in ALERTS}
+    if p and 'p' in MEM:
+        a, b = MEM['p'], p[1]; lo, hi = min(a, b), max(a, b)
+        for x in list(ALERTS):
+            if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): ALERTS.remove(x); fire('طلا %s %.2f رفت. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], b))
+        if 'pivot' in K and a != b:
+            d, L, _ = today()
+            if MEM.get('pd') != d: MEM['pd'] = d; MEM['hit'] = set()
+            for n, v in zip(NM, L):
+                if lo < v <= hi and n not in MEM['hit']: MEM['hit'].add(n); fire('طلا به سطح پیوت %s (%.2f) رسید، %s. قیمت الان: %.2f' % (n, v, 'از پایین' if b > a else 'از بالا', b))
+    if p: MEM['p'] = p[1]
+    h = int(now // 3600)
+    if 'rsi' in K and p and MEM.get('h') != h:
+        t, a = tip(*G['bars']('xauusd', 3600), 3600); w = t + 3600 <= now; r = rsi(a[w][-400:, 3])
+        if len(r) > 2 and MEM.get('h') is not None:
+            if r[-1] < 30 <= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت زیر ۳۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
+            if r[-1] > 70 >= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
+        MEM['h'] = h
+    if 'news' in K:
+        S = MEM.setdefault('news', set())
+        for k, v in list(G['CAL'].items()):
+            if v['i'] == 'High' and v['c'] == 'USD' and 0 < v['t'] - now <= 900 and k not in S: S.add(k); fire('%d دقیقه تا خبر مهم آمریکا: %s%s' % (round((v['t'] - now) / 60), v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
+def edit(j):
+    with LK:
+        k = j.get('k')
+        if j.get('del') is not None: ALERTS[:] = [x for x in ALERTS if x['id'] != j['del']]
+        elif k == 'test': return tg('سلام! هشدارهای طلا وصل است.')
+        elif k in ('above', 'below', 'pivot', 'rsi', 'news') and len(ALERTS) < 50:
+            x = {'id': int(time.time() * 1000), 'k': k}
+            if k in ('above', 'below'):
+                x['v'] = float(j['v']); p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
+                if not p[1] * .3 < x['v'] < p[1] * 3: raise ValueError('قیمت درست نیست')
+                if (k == 'above') == (x['v'] <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
+            elif any(a['k'] == k for a in ALERTS): return True
+            ALERTS.append(x)
+        else: raise ValueError('bad input')
+        store(); return True
+def state(): p = price(); return {'p': p and [int(p[0]), p[1]], 'last': SPOT[-1] if SPOT else None, 'a': ALERTS, 'log': LOG[:30], 'tg': bool(os.environ.get('TG_TOKEN') and os.environ.get('TG_CHAT')), 'err': LERR, 'extra': {s: int(v[0][-1]) for s, v in EXTRA.items()}}
+def loop():
+    try: j = json.load(open(G['STATE'] + '/alerts.json')); ALERTS.extend(j['a']); LOG.extend(j['log'])
+    except Exception: pass
+    while True:
+        try: poll(); LERR.pop('spot', None)
+        except Exception as e: LERR['spot'] = '%s: %s' % (type(e).__name__, str(e)[:80])
+        try: check(); LERR.pop('check', None)
+        except Exception as e: LERR['check'] = '%s: %s' % (type(e).__name__, str(e)[:80])
+        time.sleep(20)
+def loop2():
+    while True:
+        for s in LIVE:
+            if s in G['READY']:
+                try: intraday(s); LERR.pop('intraday', None)
+                except Exception as e: LERR['intraday'] = '%s: %s' % (type(e).__name__, str(e)[:80])
+        time.sleep(600 if len(G['READY']) >= 4 else 20)

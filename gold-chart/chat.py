@@ -5,7 +5,7 @@ G = {}; BUSY = threading.Lock(); MODEL = 'gemma3:4b'; DAY = 86400
 MK = {'dollaridxusd': 'شاخص دلار|دلار|dxy|dollar', 'eurusd': 'یورو|eur', 'gbpusd': 'پوند|gbp', 'usdjpy': 'ین|ین ژاپن|jpy|yen', 'usdchf': 'فرانک|chf', 'usdcad': 'دلار کانادا|کانادا', 'audusd': 'دلار استرالیا|استرالیا', 'nzdusd': 'نیوزیلند', 'usdcnh': 'یوان|چین', 'usdzar': 'رند', 'xagusd': 'نقره|silver', 'btcusd': 'بیت کوین|بیتکوین|بیت کویین|btc|bitcoin', 'ethusd': 'اتریوم|اتر|eth', 'brentcmdusd': 'نفت برنت|برنت|نفت|oil', 'lightcmdusd': 'نفت امریکا|wti', 'gascmdusd': 'گاز', 'coppercmdusd': 'مس', 'xpdcmdusd': 'پالادیوم', 'xptcmdusd': 'پلاتین', 'ustbondtrusd': 'اوراق قرضه|اوراق|bond', 'volidxusd': 'شاخص ترس|ویکس|vix', 'usa500idxusd': 'بورس امریکا|بورس|سهام|s&p|sp500|اس اند پی', 'usatechidxusd': 'نزدک|nasdaq', 'usa30idxusd': 'داوجونز|داو جونز|داو', 'deuidxeur': 'بورس المان|دکس|dax', 'jpnidxjpy': 'بورس ژاپن|نیکی', 'chiidxusd': 'بورس چین', 'gdxususd': 'معادن طلا|gdx'}
 EVK = {'CORE': 'تورم هسته|core cpi|هسته', 'PCE': 'pce', 'PPI': 'ppi|تولیدکننده|تولید کننده', 'CPI': 'تورم|cpi|inflation', 'CLAIMS': 'متقاضی|مدعیان|claims|بیکاری هفتگی', 'UNRATE': 'نرخ بیکاری|بیکاری|unemployment', 'NFP': 'nfp|اشتغال|نان فارم|پی رول|payroll|ان اف پی', 'RETAIL': 'خرده فروشی|retail', 'FED': 'نرخ بهره|بهره|فدرال|فد|fed|fomc'}
 CO = {'rsi_lo': ('RSI رفت زیر ۳۰', 'فروش زیاد'), 'rsi_hi': ('RSI رفت بالای ۷۰', 'خرید زیاد'), 'macd_up': ('MACD رو به بالا تقاطع کرد', ''), 'macd_dn': ('MACD رو به پایین تقاطع کرد', ''), 'e200_up': ('قیمت از میانگین ۲۰۰ رد شد و بالا رفت', ''), 'e200_dn': ('قیمت زیر میانگین ۲۰۰ رفت', ''), 'bb_up': ('قیمت بالای باند بولینگر رفت', ''), 'bb_dn': ('قیمت زیر باند بولینگر رفت', ''), 'cross_up': ('میانگین ۵۰ از ۲۰۰ بالا زد (تقاطع طلایی)', ''), 'cross_dn': ('میانگین ۵۰ زیر ۲۰۰ رفت (تقاطع مرگ)', '')}
-INT = ['market', 'event', 'cond', 'now', 'big', 'hours', 'perf', 'day', 'top', 'news', 'help']
+INT = ['pivot', 'market', 'event', 'cond', 'now', 'big', 'hours', 'perf', 'day', 'top', 'news', 'help']
 MON = 'ژانویه فوریه مارس آوریل مه ژوئن ژوئیه اوت سپتامبر اکتبر نوامبر دسامبر'.split()
 def norm(s):
     s = s.lower().translate(str.maketrans('يكآأإة۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩\u200c؟?،,!', 'یکاااه01234567890123456789      ')); return ' ' + re.sub(r'\s+', ' ', s).strip() + ' '
@@ -38,6 +38,7 @@ def parse(raw):
     if ev: o['event'] = ev
     if mk: o['market'] = mk
     if 'date' in o: i = 'day'
+    elif re.search('پیوت|پیووت|pivot|حمایت|مقاومت', q): i = 'pivot'
     elif c: i = 'cond'
     elif re.search('تیتر|اخبار|خبر', q) and not ev and not mk: i = 'news'
     elif re.search('چه ساعت|کدام ساعت|کدوم ساعت|چه روز|کدام روز|کدوم روز|روزهای هفته|ساعت ?ها', q): i = 'hours'
@@ -53,7 +54,7 @@ def parse(raw):
     return o
 def ask_model(raw):
     S = {'type': 'object', 'properties': {'i': {'type': 'string', 'enum': INT + ['none']}, 'market': {'type': 'string', 'enum': list(MK) + ['none']}, 'event': {'type': 'string', 'enum': list(EVK) + ['none']}, 'cond': {'type': 'string', 'enum': list(CO) + ['none']}, 'year': {'type': 'integer'}}, 'required': ['i', 'market', 'event', 'cond', 'year']}
-    sysm = 'You label a Persian question about the gold price. i: market = how gold reacted to another market; event = reaction to US economic data or Fed rate; cond = what happened after an indicator signal; now = current state or forecast; big = largest gold moves; hours = best hour or weekday; perf = gold return in a year; top = which markets move with gold; news = headlines; none = not about these. year 0 if not given.'
+    sysm = 'You label a Persian question about the gold price. i: market = how gold reacted to another market; event = reaction to US economic data or Fed rate; cond = what happened after an indicator signal; now = current state or forecast; big = largest gold moves; hours = best hour or weekday; perf = gold return in a year; pivot = pivot, support or resistance levels; top = which markets move with gold; news = headlines; none = not about these. year 0 if not given.'
     b = json.dumps({'model': MODEL, 'stream': False, 'format': S, 'keep_alive': '10m', 'options': {'temperature': 0, 'num_ctx': 2048, 'num_predict': 90, 'num_thread': 4}, 'messages': [{'role': 'system', 'content': sysm}, {'role': 'user', 'content': raw[:300]}]}).encode()
     if not BUSY.acquire(timeout=1): raise RuntimeError('busy')
     try:
@@ -100,7 +101,13 @@ def answer(o):
             v = Y[e, h]; v = v[np.isfinite(v)]; b = Y[base, h]; b = b[np.isfinite(b)]; u, bu = (v > 0).mean(), (b > 0).mean(); diff.append(abs(u - bu) > 2 * (.25 / max(1, len(v))) ** .5); L.append('%d کندل بعد: در %s مواقع بالاتر بود (معمول: %s)، حرکت وسطی %s.' % (k, R(u), R(bu), P(np.median(v))))
         L.append('در بعضی بازه‌ها فرقش با معمول از شانس بیشتر است، ولی تضمین نیست.' if any(diff) else 'فرقش با حالت معمول در حد شانس است؛ یعنی این نشانه به‌تنهایی کمک خاصی نکرده.')
         K = [link(t[x], tf, '%s: ۵ کندل بعد %s' % (fd(t[x]), P(Y[x, 1]))) for x in e[::-1][:4]]
+    elif i == 'pivot':
+        d, V, src = G['live'].today(); p = G['live'].price(); L.append('سطح‌های پیوت کلاسیک برای %s (از روی کندل %s):' % (fd(d), fd(src))); L.append('مقاومت‌ها: R1 %.2f، R2 %.2f، R3 %.2f' % tuple(V[4:])); L.append('پیوت: %.2f' % V[3]); L.append('حمایت‌ها: S1 %.2f، S2 %.2f، S3 %.2f' % tuple(V[2::-1]))
+        if p: L.append('قیمت زنده %.2f است، یعنی %s پیوت.' % (p[1], 'بالای' if p[1] > V[3] else 'زیر'))
+        L.append('این‌که معامله با این سطح‌ها در گذشته سود داده یا نه، در صفحهٔ «استراتژی» است.')
     elif i == 'now':
+        p = G['live'].price()
+        if p: L.append('قیمت زنده: %.2f' % p[1])
         tf = tf or 14400; r = G['similar'](tf, 4e9); s = r['s']; L.append('آخرین دیتای من مال %s است و قیمت %s بود.' % (fd(r['t']), r['p']))
         if time.time() - r['t'] > 4 * DAY: L.append('دیتا قدیمی است؛ این جواب مال آن تاریخ است، نه امروز.')
         L.append('روند بلندمدت %s، RSI برابر %d، شتاب MACD رو به %s.' % ('بالا' if s['e200'] > 0 else 'پایین', round(s['rsi']), 'بالا' if s['macd'] > 0 else 'پایین'))
@@ -151,6 +158,6 @@ def reply(raw, prev):
     need = {'market': 'market', 'event': 'event', 'cond': 'cond', 'perf': 'year', 'day': 'date'}.get(o.get('i'))
     if need and not o.get(need): o['i'] = 'help'
     ok = o.get('i') not in (None, 'help'); L, K = answer(o)
-    if ok and via == 'model': L = ['سؤالت را این‌طور فهمیدم: %s. اگر منظورت این نبود، جور دیگری بپرس.' % {'market': 'رابطهٔ طلا با ' + MK.get(o.get('market'), '').split('|')[0], 'event': 'واکنش طلا به ' + EVK.get(o.get('event'), '').split('|')[0], 'cond': 'وقتی ' + CO.get(o.get('cond'), ('',))[0], 'now': 'وضعیت طلا', 'big': 'بزرگ‌ترین حرکت‌ها', 'hours': 'ساعت‌های پرحرکت', 'perf': 'بازده سال', 'top': 'بازارهای مرتبط با طلا', 'news': 'تیترهای خبر', 'day': 'یک روز خاص'}[o['i']]] + L
+    if ok and via == 'model': L = ['سؤالت را این‌طور فهمیدم: %s. اگر منظورت این نبود، جور دیگری بپرس.' % {'pivot': 'سطح‌های پیوت', 'market': 'رابطهٔ طلا با ' + MK.get(o.get('market'), '').split('|')[0], 'event': 'واکنش طلا به ' + EVK.get(o.get('event'), '').split('|')[0], 'cond': 'وقتی ' + CO.get(o.get('cond'), ('',))[0], 'now': 'وضعیت طلا', 'big': 'بزرگ‌ترین حرکت‌ها', 'hours': 'ساعت‌های پرحرکت', 'perf': 'بازده سال', 'top': 'بازارهای مرتبط با طلا', 'news': 'تیترهای خبر', 'day': 'یک روز خاص'}[o['i']]] + L
     if not ok and not re.search('کمک|راهنما', q): L = ['سؤالت را درست نفهمیدم.'] + L
     return {'L': L, 'K': K, 'o': {k: v for k, v in o.items() if k in ('i', 'market', 'event', 'cond')} if ok else old, 'via': via, 'ex': not ok}

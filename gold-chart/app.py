@@ -4,6 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
+import live, strat
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -42,16 +43,22 @@ def base(s):                       # 5-minute bars, cached
         q = [group(*read(f), 300) for _, f in F]; t = np.concatenate([x[0] for x in q]); a = np.concatenate([x[1] for x in q])
         t, i = np.unique(t, return_index=True); a = a[i]; os.makedirs(CACHE, exist_ok=True)
         np.savez(p + '.tmp.npz', t=t, a=a.astype('float32'), stamp=stamp); os.replace(p + '.tmp.npz', p); return t, a
-@lru_cache(20)
-def bars(s, tf):
-    t, a = base(s); return (t, a) if tf == 300 else group(t, a, tf)
+@lru_cache(24)
+def barsv(s, tf, ver):
+    t, a = base(s)
+    if s in live.EXTRA: x, y = group(*live.EXTRA[s], 300); w = x > t[-1]; t, a = np.concatenate([t, x[w]]), np.concatenate([a, y[w]])
+    return (t, a) if tf == 300 else group(t, a, tf)
+def bars(s, tf): return barsv(s, tf, live.VER.get(s, 0))
+def rk(): return len(READY), sum(live.VER.values())
 @lru_cache(6)
 def year(f, m): return read(f)
 def window(s, tf, to, n, fwd):
     if tf == 60:
         F = files(s); y = time.gmtime(max(0, min(to, 4e9))).tm_year; k = [i for i, (Y, _) in enumerate(F) if Y <= y]; k = k[-1] if k else 0
         q = [year(f, os.path.getmtime(f)) for _, f in F[max(0, k - (not fwd)):k + 1 + bool(fwd)]]; t = np.concatenate([x[0] for x in q]); a = np.concatenate([x[1] for x in q])
+        if s in live.EXTRA: x, b = live.EXTRA[s]; w = x > t[-1]; t, a = np.concatenate([t, x[w]]), np.concatenate([a, b[w]])
     else: t, a = bars(s, tf)
+    if s == GOLD and (fwd or to > t[-1]): t, a = live.tip(t, a, tf)
     i = int(np.searchsorted(t, to, 'right' if fwd else 'left')); w = slice(i, i + n) if fwd else slice(max(0, i - n), i)
     return {'t': t[w].tolist(), **{k: [float('%.7g' % v) for v in a[w, x]] for x, k in enumerate('ohlc')}}
 
@@ -140,7 +147,7 @@ def evlist(k, y):
     return [[int(v['T']), f(v.x), f(v.ref), f(v.m5), f(v.h1), f(v.d1)] for _, v in q.iterrows()]
 
 SIDE = ['eurusd', 'usdjpy', 'xagusd']; HOR = (1, 5, 20)
-@lru_cache(3)
+@lru_cache(8)
 def feats(tf, ready):              # state of the market at the close of every gold bar; uses only that bar and earlier ones
     t, a = bars(GOLD, tf); c = pd.Series(a[:, 3]); H, L = pd.Series(a[:, 1]), pd.Series(a[:, 2]); pc = c.shift(1); lc = np.log(c); w = lambda s, n: s.ewm(alpha=1 / n, adjust=False, min_periods=n).mean(); em = lambda s, n: s.ewm(span=n, adjust=False, min_periods=n).mean()
     atr = w(pd.concat([H - L, (H - pc).abs(), (L - pc).abs()], axis=1).max(axis=1), 14); d = c.diff(); up, dn = w(d.clip(lower=0), 14), w(-d.clip(upper=0), 14); rsi = 100 * up / (up + dn).replace(0, np.nan)
@@ -161,7 +168,7 @@ def near(X, ok, i, k, n):          # n most similar earlier bars, at least k bar
     return np.array(out, int)
 def start(t): return t >= 1199145600                    # 2008 on; earlier minutes are too thin
 def similar(tf, to):
-    t, X, N, Y, S = feats(tf, len(READY)); ok = np.isfinite(X).all(1) & start(t); w = np.flatnonzero(ok & (t < to))
+    t, X, N, Y, S = feats(tf, rk()); ok = np.isfinite(X).all(1) & start(t); w = np.flatnonzero(ok & (t < to) & (t + tf - 7200 * (tf == DAY) <= time.time()))
     if not len(w): raise ValueError('no data')
     i = int(w[-1]); f = lambda v: round(float(v), 4) if np.isfinite(v) else None; R = []
     for h, k in enumerate(HOR):
@@ -230,6 +237,11 @@ class H(BaseHTTPRequestHandler):
         body = gzip.compress(body, 5); self.send_response(code)
         for k, v in (('Content-Type', ct), ('Content-Encoding', 'gzip'), ('Cache-Control', 'no-store'), ('Content-Length', str(len(body)))): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
+    def do_POST(self):               # the custom header keeps other websites from sending this
+        try:
+            if self.headers.get('X-Gold') != '1' or not self.path.endswith('/alerts'): return self.out(403, b'{"error":"no"}', 'application/json')
+            live.edit(json.loads(self.rfile.read(min(2000, int(self.headers.get('Content-Length', 0)))))); self.out(200, json.dumps(live.state()).encode(), 'application/json')
+        except Exception as e: self.out(400, json.dumps({'error': str(e)[:150]}).encode(), 'application/json')
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; p = u.path.rsplit('/', 1)[-1]
         try:
@@ -245,6 +257,13 @@ class H(BaseHTTPRequestHandler):
             elif p == 'similar': r = similar(max(3600, tf), float(q.get('to', 4e9)))
             elif p == 'exam': r = exam(max(3600, tf), len(READY))
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
+            elif p == 'live': r = live.state()
+            elif p == 'pivots': r = live.pivots(q.get('kind', 'classic'), float(q.get('to', 4e9)), 400)
+            elif p == 'strat':
+                n, k, d = q.get('n'), q.get('kind', 'classic'), q.get('trend') == '1'
+                if n not in strat.ALL or k not in ('classic', 'fib', 'cam'): raise ValueError('bad input')
+                r = strat.run(n, k if n.startswith('pv_') else 'classic', d)
+            elif p == 'touch': r = strat.touch(q.get('kind', 'classic'), y)
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':
@@ -255,7 +274,7 @@ class H(BaseHTTPRequestHandler):
         except BrokenPipeError: pass
         except Exception as e: self.out(400, json.dumps({'error': '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = globals()
+    import chat; chat.G = live.G = strat.G = globals()
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
-    threading.Thread(target=warm, daemon=True).start(); threading.Thread(target=newsloop, daemon=True).start()
+    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2)]
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()
