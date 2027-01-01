@@ -1,10 +1,10 @@
 #!/bin/bash
-# One public page with the games and the gold program, each with its QR code.  Choose the police games yourself: home.sh /game/ /other/
+# One public page with the games and the gold program, each with its QR code.  Choose the police games and their names yourself: home.sh '/game/dubai.html=Name' '/game/=Name'  (remembered for later runs)
 set -e
 S=/opt/gold-chart/home; D=/opt/man; mkdir -p $D
 tailscale serve status --json > /tmp/man-serve.json
 python3 - "$S/index.html" "$D/index.html" "$@" <<'PY'
-import html, json, re, subprocess, sys, urllib.request
+import html, json, os, re, subprocess, sys, urllib.request
 src, dst, want = sys.argv[1], sys.argv[2], sys.argv[3:]
 W = json.load(open('/tmp/man-serve.json')).get('Web') or {}; H = {}
 for k, v in W.items():
@@ -24,7 +24,10 @@ for p, h in sorted(H.items()):
     try: t, body = page(h)
     except Exception as e: print('  ', q, 'BAZ NASHOD', type(e).__name__); t, body = '', False
     s = 2 if RX.search(t) else 1 if body else 0; F.append((q, t, s)); print('  ', q, '=', t or '(bedoone esm)', ['', '(police dakhelesh hast)', '<<< POLICE'][s])
-if want: P = [next(((q, t) for q, t, _ in F if q.strip('/') == w.strip('/')), ('/' + w.strip('/') + '/' if w.strip('/') else '/', '')) for w in want]
+CF = '/opt/man-games.json'
+if want:
+    norm = lambda w: '/' + w.strip('/') + ('' if w.endswith('.html') or not w.strip('/') else '/'); P = [(norm(w.split('=', 1)[0]), (w.split('=', 1) + [''])[1]) for w in want]; json.dump(P, open(CF, 'w'), ensure_ascii=False)
+elif os.path.exists(CF): P = [tuple(x) for x in json.load(open(CF))]
 else: P = [(q, t) for q, t, s in F if s == 2] or [(q, t) for q, t, s in F if s == 1] or [('/game/', '')]
 print('BAZI HAYE DIGAR ROO SERVER (omoomi nist):')
 try: L = sorted(set(re.findall(r':(\d+)\s', subprocess.run(['ss', '-ltnH'], capture_output=True, text=True).stdout)) - ports, key=int)
