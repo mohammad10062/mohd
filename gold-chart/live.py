@@ -27,24 +27,34 @@ def tip(t, a, tf):                  # put the live price on the end of the bars
     if len(t) and g[0] == t[-1]: a = a.copy(); a[-1, 1] = max(a[-1, 1], b[0, 1]); a[-1, 2] = min(a[-1, 2], b[0, 2]); a[-1, 3] = b[0, 3]; g, b = g[1:], b[1:]
     return np.concatenate([t, g]), np.concatenate([a, b])
 def price(): return SPOT[-1] if SPOT and time.time() - SPOT[-1][0] < 600 else None
-def levels(h, l, c, kind='classic'):
-    p = (h + l + c) / 3; r = h - l
+KINDS = ('classic', 'fib', 'cam', 'wood'); SEC = {'15m': 900, '30m': 1800, '1h': 3600, '4h': 14400}; PERS = (*SEC, 'D', 'W', 'M', 'Y')
+KN = {'classic': 'کلاسیک', 'fib': 'فیبوناچی', 'cam': 'کاماریلا', 'wood': 'وودی'}; PN = {'15m': '۱۵ دقیقه', '30m': '۳۰ دقیقه', '1h': '۱ ساعته', '4h': '۴ ساعته', 'D': 'روزانه', 'W': 'هفتگی', 'M': 'ماهانه', 'Y': 'سالانه'}
+def levels(h, l, c, kind='classic'):  # S3 S2 S1 P R1 R2 R3, from the finished period before
+    p = (h + l + 2 * c) / 4 if kind == 'wood' else (h + l + c) / 3; r = h - l
     if kind == 'fib': return np.array([p - r, p - .618 * r, p - .382 * r, p, p + .382 * r, p + .618 * r, p + r])
     if kind == 'cam': return np.array([c - r * 1.1 / 4, c - r * 1.1 / 6, c - r * 1.1 / 12, p, c + r * 1.1 / 12, c + r * 1.1 / 6, c + r * 1.1 / 4])
     return np.array([l - 2 * (h - p), p - r, 2 * p - h, p, 2 * p - l, p + r, h + 2 * (p - l)])
-def days():
-    t, a = tip(*G['bars']('xauusd', DAY), DAY); return t, a
-def nextday(t): t += DAY; return t + {5: 2, 6: 1}.get(pd.Timestamp(t, unit='s').weekday(), 0) * DAY
-def today(kind='classic', now=None): # levels of the session that is open now, or of the next one
-    t, a = days(); k = int(((now or time.time()) + 7200) // DAY * DAY); i = len(t) - 1
-    if t[i] >= k: i -= 1; d = k
-    else: d = k if pd.Timestamp(k, unit='s').weekday() < 5 else nextday(k - DAY)
-    return int(d), levels(*a[i, 1:4], kind), int(t[i])
-def pivots(kind, to, n):
-    t, a = days(); i = max(1, int(np.searchsorted(t, to)) - n); out = [[int(t[j]) - 7200, int(t[j]) + DAY - 7200] + [round(float(v), 2) for v in levels(*a[j - 1, 1:4], kind)] for j in range(i, min(len(t), i + n + 2))]
-    d, L, src = today(kind)
-    if not out or d > out[-1][0] + 7200: out.append([d - 7200, d + DAY - 7200] + [round(float(v), 2) for v in L])
-    return {'d': out, 'now': {'day': d, 'src': src, 'L': [round(float(v), 2) for v in L]}}
+def span(t, per):                   # start and end of the period that holds each moment; a day starts at 22:00 UTC
+    t = np.asarray(t, 'int64')
+    if per in SEC: s = t // SEC[per] * SEC[per]; return s, s + SEC[per]
+    d = (t + 7200) // DAY; wd = (d + 3) % 7; d = np.where(wd >= 5, d + 7 - wd, d)          # the weekend belongs to Monday
+    if per == 'D': return d * DAY - 7200, (d + 1) * DAY - 7200
+    if per == 'W': w = (d + 3) // 7 * 7 - 3; return w * DAY - 7200, (w + 7) * DAY - 7200
+    m = d.astype('datetime64[D]').astype('datetime64[%s]' % per); f = lambda x: x.astype('datetime64[D]').astype('int64') * DAY - 7200; return f(m), f(m + 1)
+def cut(t, a, per):                 # bars of one period size
+    s, e = span(t, per); i = np.flatnonzero(np.r_[True, s[1:] != s[:-1]]); j = np.r_[i[1:], len(t)]
+    return s[i], e[i], np.column_stack([a[i, 0], np.maximum.reduceat(a[:, 1], i), np.minimum.reduceat(a[:, 2], i), a[j - 1, 3]]), i, j
+def series(per, to=4e9):
+    if per in SEC: t, a = tip(*G['bars']('xauusd', 300), 300); k = int(np.searchsorted(t, to)); w = slice(max(0, k - 400 * SEC[per] // 300 - 600), k + 1); t, a = t[w], a[w]
+    else: t, a = tip(*G['bars']('xauusd', 3600), 3600); t, a = (t, a) if per != 'D' else (t[-60000:], a[-60000:]) if to > t[-1] else (t, a)
+    return cut(t, a, per)[:3]
+def today(kind='classic', per='D', now=None):  # levels of the period that is open now
+    s, e, a = series(per); c, ce = (int(v) for v in span(int(now or time.time()), per)); i = int(np.searchsorted(s, c)) - 1; return c, ce, levels(*a[i, 1:4], kind), int(s[i])
+def pivots(kind, per, to, n=400):
+    s, e, a = series(per, to); k = int(np.searchsorted(s, to)); out = [[int(s[j]), int(e[j])] + [round(float(v), 2) for v in levels(*a[j - 1, 1:4], kind)] for j in range(max(1, k - n), min(len(s), k + 1))]
+    c, ce, L, src = today(kind, per); L = [round(float(v), 2) for v in L]
+    if to > time.time() and (not out or c > out[-1][0]): out.append([c, ce] + L)
+    return {'d': out, 'now': {'day': c, 'end': ce, 'src': src, 'L': L}}
 def tg(text):
     tok, chat = os.environ.get('TG_TOKEN'), os.environ.get('TG_CHAT')
     if not tok or not chat: return False
@@ -63,11 +73,11 @@ def check():
         a, b = MEM['p'], p[1]; lo, hi = min(a, b), max(a, b)
         for x in list(ALERTS):
             if (x['k'] == 'above' and b >= x['v']) or (x['k'] == 'below' and b <= x['v']): ALERTS.remove(x); fire('طلا %s %.2f رفت. قیمت الان: %.2f' % ('بالای' if x['k'] == 'above' else 'زیر', x['v'], b))
-        if 'pivot' in K and a != b:
-            d, L, _ = today()
-            if MEM.get('pd') != d: MEM['pd'] = d; MEM['hit'] = set()
+        for x in [x for x in ALERTS if x['k'] == 'pivot' and a != b]:
+            kind, per = x.get('kind', 'classic'), x.get('per', 'D'); d, _, L, _ = today(kind, per); m = MEM.setdefault('hit%s%s' % (kind, per), [0, set()])
+            if m[0] != d: m[0] = d; m[1] = set()
             for n, v in zip(NM, L):
-                if lo < v <= hi and n not in MEM['hit']: MEM['hit'].add(n); fire('طلا به سطح پیوت %s (%.2f) رسید، %s. قیمت الان: %.2f' % (n, v, 'از پایین' if b > a else 'از بالا', b))
+                if lo < v <= hi and n not in m[1]: m[1].add(n); fire('طلا به %s پیوت %s %s (%.2f) رسید، %s. قیمت الان: %.2f' % (n, KN[kind], PN[per], v, 'از پایین' if b > a else 'از بالا', b))
     if p: MEM['p'] = p[1]
     h = int(now // 3600)
     if 'rsi' in K and p and MEM.get('h') != h:
@@ -91,6 +101,10 @@ def edit(j):
                 x['v'] = float(j['v']); p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])
                 if not p[1] * .3 < x['v'] < p[1] * 3: raise ValueError('قیمت درست نیست')
                 if (k == 'above') == (x['v'] <= p[1]): raise ValueError('قیمت همین الان از این عدد رد شده است')
+            elif k == 'pivot':
+                if j.get('kind') not in KINDS or j.get('per') not in PERS: raise ValueError('bad input')
+                x.update(kind=j['kind'], per=j['per'])
+                if any(a['k'] == k and (a.get('kind', 'classic'), a.get('per', 'D')) == (x['kind'], x['per']) for a in ALERTS): return True
             elif any(a['k'] == k for a in ALERTS): return True
             ALERTS.append(x)
         else: raise ValueError('bad input')

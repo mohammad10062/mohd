@@ -34,6 +34,7 @@ def parse(raw):
     elif re.search('تقاطع|golden|death', q): c = 'cross_dn' if dn or 'مرگ' in q else 'cross_up'
     elif re.search('میانگین|مووینگ|ema|sma', q): c = 'e200_dn' if dn else 'e200_up'
     if c: o['cond'] = c
+    if re.search('پیوت|پیووت|pivot|حمایت|مقاومت', q): o['per'] = next((k for k, w in (('Y', 'سالانه|سالیانه|سال '), ('M', 'ماهانه|ماهیانه|ماه '), ('W', 'هفتگی|هفته'), ('15m', '15'), ('30m', '30|نیم ساعت'), ('4h', '(4|چهار) ?ساعت'), ('1h', 'ساعت')) if re.search(w, q)), 'D'); o['kind'] = next((k for k, w in (('fib', 'فیبو|fib'), ('cam', 'کاماری|cam'), ('wood', 'وودی|wood')) if re.search(w, q)), 'classic')
     o['side'] = -1 if re.search('ریزش|سقوط|افت', q) else 1 if re.search('رشد|صعود|جهش', q) else 0
     if ev: o['event'] = ev
     if mk: o['market'] = mk
@@ -102,7 +103,7 @@ def answer(o):
         L.append('در بعضی بازه‌ها فرقش با معمول از شانس بیشتر است، ولی تضمین نیست.' if any(diff) else 'فرقش با حالت معمول در حد شانس است؛ یعنی این نشانه به‌تنهایی کمک خاصی نکرده.')
         K = [link(t[x], tf, '%s: ۵ کندل بعد %s' % (fd(t[x]), P(Y[x, 1]))) for x in e[::-1][:4]]
     elif i == 'pivot':
-        d, V, src = G['live'].today(); p = G['live'].price(); L.append('سطح‌های پیوت کلاسیک برای %s (از روی کندل %s):' % (fd(d), fd(src))); L.append('مقاومت‌ها: R1 %.2f، R2 %.2f، R3 %.2f' % tuple(V[4:])); L.append('پیوت: %.2f' % V[3]); L.append('حمایت‌ها: S1 %.2f، S2 %.2f، S3 %.2f' % tuple(V[2::-1]))
+        lv = G['live']; kind, per = o.get('kind', 'classic'), o.get('per', 'D'); d, e, V, src = lv.today(kind, per); p = lv.price(); hm = lambda t: fd(t + 7200) if per not in lv.SEC else fd(t + 14400) + pd.to_datetime(t + 14400, unit='s').strftime(' ساعت %H:%M دبی'); L.append('سطح‌های پیوت %s %s، بازهٔ %s (از روی بازهٔ %s):' % (lv.KN[kind], lv.PN[per], hm(d), hm(src))); L.append('مقاومت‌ها: R1 %.2f، R2 %.2f، R3 %.2f' % tuple(V[4:])); L.append('پیوت: %.2f' % V[3]); L.append('حمایت‌ها: S1 %.2f، S2 %.2f، S3 %.2f' % tuple(V[2::-1]))
         if p: L.append('قیمت زنده %.2f است، یعنی %s پیوت.' % (p[1], 'بالای' if p[1] > V[3] else 'زیر'))
         L.append('این‌که معامله با این سطح‌ها در گذشته سود داده یا نه، در صفحهٔ «استراتژی» است.')
     elif i == 'now':

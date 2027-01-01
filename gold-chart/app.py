@@ -225,9 +225,20 @@ def newsloop():
         for x in sorted(NEWS, key=lambda x: NEWS[x]['t'])[:-60000]: del NEWS[x]
         save('news', NEWS); k += 1; time.sleep(300)
 
+def pk(q):
+    k, p = q.get('kind', 'classic'), q.get('per', 'D')
+    if k not in live.KINDS or p not in live.PERS: raise ValueError('bad input')
+    return k, p
+def trim():                         # give freed memory back to the system
+    import ctypes, gc
+    gc.collect()
+    try: import pyarrow; pyarrow.default_memory_pool().release_unused()
+    except Exception: pass
+    try: ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except Exception: pass
 def warm():
     for s in [GOLD] + [x for x in SYMS if x != GOLD]:
-        try: base(s); READY.add(s)
+        try: base(s); READY.add(s); trim()
         except Exception as e: ERR[s] = '%s: %s' % (type(e).__name__, str(e)[:100]); print('KHATA', s, ERR[s], flush=True)
     print('AMADE', len(READY), flush=True)
 class H(BaseHTTPRequestHandler):
@@ -258,12 +269,12 @@ class H(BaseHTTPRequestHandler):
             elif p == 'exam': r = exam(max(3600, tf), len(READY))
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
             elif p == 'live': r = live.state()
-            elif p == 'pivots': r = live.pivots(q.get('kind', 'classic'), float(q.get('to', 4e9)), 400)
+            elif p == 'pivots': r = live.pivots(*pk(q), float(q.get('to', 4e9)))
             elif p == 'strat':
-                n, k, d = q.get('n'), q.get('kind', 'classic'), q.get('trend') == '1'
-                if n not in strat.ALL or k not in ('classic', 'fib', 'cam'): raise ValueError('bad input')
-                r = strat.run(n, k if n.startswith('pv_') else 'classic', d)
-            elif p == 'touch': r = strat.touch(q.get('kind', 'classic'), y)
+                n, d = q.get('n'), q.get('trend') == '1'
+                if n not in strat.ALL: raise ValueError('bad input')
+                r = strat.run(n, *(pk(q) if n.startswith('pv_') else ('classic', 'D')), d)
+            elif p == 'touch': r = strat.touch(*pk(q))
             elif p == 'events': r = events(y)
             elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':

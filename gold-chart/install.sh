@@ -20,6 +20,7 @@ ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes
 Nice=10
+Environment=MALLOC_ARENA_MAX=2 ARROW_DEFAULT_MEMORY_POOL=system
 MemoryMax=4G
 Restart=on-failure
 [Install]
