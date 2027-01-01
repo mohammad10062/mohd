@@ -4,7 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import numpy as np, pandas as pd
-import live, strat
+import live, strat, news
 warnings.filterwarnings('ignore')
 ROOT = os.environ.get('GOLD_DATA', '/opt/Gold-Market-AI-LAB/data/parquet')
 CACHE = os.environ.get('CACHE_DIRECTORY') or os.environ.get('GOLD_CACHE', '/tmp/goldchart')
@@ -217,7 +217,10 @@ def newsloop():
     k = 0
     while True:
         for s, u in FEEDS.items():
-            try: NEWS.update(items(s, get(u))); NERR.pop(s, None)
+            try:
+                for l, v in items(s, get(u)):
+                    if l not in NEWS or NEWS[l]['x'] != v['x']: NEWS[l] = v
+                NERR.pop(s, None)
             except Exception as e: NERR[s] = '%s: %s' % (type(e).__name__, str(e)[:80])
         if k % 12 == 0:
             try: CAL.update(cal(get(CALURL))); NERR.pop('calendar', None); save('calendar', CAL)
@@ -268,6 +271,7 @@ class H(BaseHTTPRequestHandler):
             elif p == 'similar': r = similar(max(3600, tf), float(q.get('to', 4e9)))
             elif p == 'exam': r = exam(max(3600, tf), len(READY))
             elif p == 'ask': r = chat.reply(q.get('q', ''), q.get('p', ''))
+            elif p == 'report': r = {'x': news.report()}
             elif p == 'live': r = live.state()
             elif p == 'pivots': r = live.pivots(*pk(q), float(q.get('to', 4e9)))
             elif p == 'strat':
@@ -279,13 +283,13 @@ class H(BaseHTTPRequestHandler):
             elif p == 'evlist': r = evlist(q['k'], y)
             elif p == 'news':
                 a, b = float(q.get('from', 0)), float(q.get('to', 4e9)); L = sorted((v for v in list(NEWS.values()) if a <= v['t'] < b and (v['k'] or q.get('all') == '1')), key=lambda v: -v['t'])[:200]
-                now = time.time(); r = {'news': L, 'cal': sorted((v for v in list(CAL.values()) if now - 43200 < v['t'] < now + 8 * DAY and v['i'] in ('High', 'Medium')), key=lambda v: v['t']), 'err': NERR}
+                now = time.time(); r = {'news': news.withgold(L), 'terr': news.TERR, 'cal': sorted(({**v, 'fa': news.calfa(v['x'])} for v in list(CAL.values()) if now - 43200 < v['t'] < now + 8 * DAY and v['i'] in ('High', 'Medium')), key=lambda v: v['t']), 'err': NERR}
             else: return self.out(404, b'{}', 'application/json')
             self.out(200, json.dumps(r).encode(), 'application/json')
         except BrokenPipeError: pass
         except Exception as e: self.out(400, json.dumps({'error': '%s: %s' % (type(e).__name__, str(e)[:150])}).encode(), 'application/json')
 if __name__ == '__main__':
-    import chat; chat.G = live.G = strat.G = globals()
+    import chat; chat.G = live.G = strat.G = news.G = globals(); globals()['chat'] = chat
     if GOLD not in SYMS: sys.exit('xauusd_bid peyda nashod: ' + ROOT)
-    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2)]
+    threading.Thread(target=warm, daemon=True).start(); [threading.Thread(target=f, daemon=True).start() for f in (newsloop, live.loop, live.loop2, news.translator)]
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8490))), H).serve_forever()

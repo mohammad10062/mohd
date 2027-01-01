@@ -86,16 +86,17 @@ def check():
             if r[-1] < 30 <= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت زیر ۳۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
             if r[-1] > 70 >= r[-2]: fire('RSI یک‌ساعتهٔ طلا رفت بالای ۷۰ (%.0f). قیمت: %.2f' % (r[-1], a[w][-1, 3]))
         MEM['h'] = h
+    G['news'].alerts(K, fire)
     if 'news' in K:
         S = MEM.setdefault('news', set())
         for k, v in list(G['CAL'].items()):
-            if v['i'] == 'High' and v['c'] == 'USD' and 0 < v['t'] - now <= 900 and k not in S: S.add(k); fire('%d دقیقه تا خبر مهم آمریکا: %s%s' % (round((v['t'] - now) / 60), v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
+            if v['i'] == 'High' and v['c'] == 'USD' and 0 < v['t'] - now <= 900 and k not in S: S.add(k); fire('%d دقیقه تا خبر مهم آمریکا: %s%s' % (round((v['t'] - now) / 60), G['news'].calfa(v['x']) or v['x'], '، پیش‌بینی ' + v['f'] if v['f'] else ''))
 def edit(j):
     with LK:
         k = j.get('k')
         if j.get('del') is not None: ALERTS[:] = [x for x in ALERTS if x['id'] != j['del']]
         elif k == 'test': return tg('سلام! هشدارهای طلا وصل است.')
-        elif k in ('above', 'below', 'pivot', 'rsi', 'news') and len(ALERTS) < 50:
+        elif k in ('above', 'below', 'pivot', 'rsi', 'news', 'brk', 'report') and len(ALERTS) < 50:
             x = {'id': int(time.time() * 1000), 'k': k}
             if k in ('above', 'below'):
                 x['v'] = float(j['v']); p = price() or (0, MEM.get('p') or G['bars']('xauusd', 300)[1][-1, 3])

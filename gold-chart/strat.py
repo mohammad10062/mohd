@@ -5,6 +5,7 @@ import numpy as np, pandas as pd
 import live
 G = {}; DAY = 86400
 SPREAD = {2008: 5.27, 2009: 4.87, 2010: 4.17, 2011: 2.75, 2012: 2.16, 2013: 2.37, 2014: 2.23, 2015: 2.61, 2016: 2.42, 2017: 1.89, 2018: 1.83, 2019: 2.12, 2020: 2.16, 2021: 1.96, 2022: 2.01, 2023: 1.70, 2024: 1.58, 2025: 1.73, 2026: 1.44}   # median spread measured in the stored ticks, in 0.01%
+NEW = 1798761600        # 2027-01-01: the rules were fixed on this day, so later trades are a fair test
 ALL = ['pv_bounce', 'pv_break', 'pv_cross', 'donch', 'cross', 'rsi', 'bb']
 def one(o, h, l, c, E, T, S, limit):  # one long trade inside a day; when a bar touches both, the stop counts
     hit = l <= E if limit else h >= E
@@ -64,7 +65,7 @@ def run_(name, kind, per, trend, today):
     if len(R) < 5: return {'n': len(R)}
     y, g, r = net(R, name); q = np.cumsum(r); f = lambda v: round(float(v), 4); w, l = r[r > 0].sum(), -r[r < 0].sum(); m = len(r) // 2; h1, h2 = r[:m], r[m:]
     o = {'n': len(r), 'win': f((r > 0).mean()), 'avg': f(r.mean()), 'gross': f(g.sum()), 'tot': f(r.sum()), 'pf': f(w / l) if l else None, 'dd': f((np.maximum.accumulate(np.r_[0, q]) - np.r_[0, q]).max()), 't': f(r.mean() / r.std() * len(r) ** .5), 'h': [f(h1.sum()), f(h2.sum())], 'y': [[int(k), f(r[y == k].sum()), int((y == k).sum())] for k in sorted(set(y))], 'last': [[R[i][0], R[i][1], f(r[i])] for i in range(len(R) - 1, max(-1, len(R) - 11), -1)]}
-    o['y0'] = FROM.get(per, 2008) if pv else 2008
+    o['y0'] = FROM.get(per, 2008) if pv else 2008; w = np.array([x[0] for x in R]) >= NEW; o['new'] = [int(w.sum()), f(r[w].sum())]
     if pv: o['fake'] = f(np.mean([net(pivot(name, kind, per, trend, s), name)[2].mean() for s in ((1,) if len(R) > 15000 else (1, 2, 3))]))
     return o
 def touch(kind, per): return touch_(kind, per, int(time.time() // DAY))
