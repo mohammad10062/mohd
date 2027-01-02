@@ -225,5 +225,8 @@ class H(BaseHTTPRequestHandler):
             return self.out(code, json.dumps(r).encode())
         except (BrokenPipeError, ConnectionResetError): pass
         except Exception as e: self.out(400, json.dumps({'error': str(e)[:120] if isinstance(e, ValueError) else 'خطا'}).encode())
+class Quiet(ThreadingHTTPServer):
+    def handle_error(self, r, a):
+        if not isinstance(sys.exc_info()[1], OSError): super().handle_error(r, a)      # somebody closed the page
 if __name__ == '__main__':
-    load(); [threading.Thread(target=f, daemon=True).start() for f in (saver, ticker, voices)]; S = ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PORT', 8492))), H); S.daemon_threads = True; print('MAR PELLE AMADE', flush=True); S.serve_forever()
+    load(); [threading.Thread(target=f, daemon=True).start() for f in (saver, ticker, voices)]; S = Quiet(('127.0.0.1', int(os.environ.get('PORT', 8492))), H); S.daemon_threads = True; print('MAR PELLE AMADE', flush=True); S.serve_forever()
