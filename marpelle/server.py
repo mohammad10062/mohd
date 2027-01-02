@@ -6,7 +6,7 @@ import game
 from lines import LINES, NAMES
 STATE = os.environ.get('STATE_DIRECTORY') or os.environ.get('MP_STATE') or '/tmp/mp-state'; os.makedirs(STATE + '/n', exist_ok=True); VOICE = HERE + '/voice'
 CV = threading.Condition(threading.RLock()); U = {}; T = {}; ROOMS = {}; CODES = {}; WAIT = []; DIRTY = [0]      # people, secret -> id, games, room codes, people looking for an opponent
-SK = 6; COL = 6; LIMIT = 25; GONE = 60
+VC = threading.Condition(); PK = 1604; SK = 6; COL = 6; LIMIT = 25; GONE = 60
 def dig(t): return hashlib.sha256(t.encode()).hexdigest()
 def clean(n): n = unicodedata.normalize('NFC', str(n or '')).replace('ي', 'ی').replace('ك', 'ک'); n = re.sub(r'[^\w \u200c-]', '', n); return re.sub(r'\s+', ' ', n).strip(' _-\u200c')[:14]
 def flat(n): return re.sub(r'[\s_\u200c-]', '', n).casefold()
@@ -36,11 +36,11 @@ def start(a, b, kind):                # kind: net, bot, two (both on one phone)
     r = secrets.token_hex(6); g = game.Game(); bot = {'id': '', 'name': random.choice(('ربات زرنگ', 'مش ربات', 'آهن‌قلی')), 'sk': 2, 'col': random.randrange(COL), 'w': 0, 'g': 0, 'v': 0}; P = [pub(a), pub(b) if b and kind == 'net' else bot if kind == 'bot' else {**pub(a), 'id': '', 'name': 'نفر دوم', 'v': 0}]
     if P[0]['sk'] == P[1]['sk']: P[1]['sk'] = (P[1]['sk'] + 1) % SK
     if P[0]['col'] == P[1]['col']: P[1]['col'] = (P[1]['col'] + 2) % COL
-    R = ROOMS[r] = {'g': g, 'kind': kind, 'who': [a, b if kind == 'net' else a if kind == 'two' else None], 'P': P, 'due': time.time() + 5 + LIMIT, 'act': time.time() + 6, 'again': set(), 'over': 0, 'slow': 0, 't': time.time(), 'nag': 0}
+    R = ROOMS[r] = {'g': g, 'kind': kind, 'who': [a, b if kind == 'net' else a if kind == 'two' else None], 'P': P, 'due': time.time() + 5 + LIMIT, 'act': time.time() + 6, 'again': set(), 'over': 0, 'slow': 0, 't': time.time(), 'nag': 0, 'vox': [False, False]}
     for k in {a, b} - {None}: U[k]['room'] = r; put(k, snap(r, k))
     return R
 def side(R, k): return R['who'].index(k) if k in R['who'] else None
-def snap(r, k): R = ROOMS[r]; return {'t': 'start', 'room': r, 'kind': R['kind'], 'P': R['P'], 'you': 0 if R['kind'] == 'two' else side(R, k), 'board': R['g'].board(), 'bi': R['g'].b, 's': R['g'].view(), 'left': max(0, R['due'] - time.time()), 'limit': LIMIT}
+def snap(r, k): R = ROOMS[r]; return {'t': 'start', 'room': r, 'kind': R['kind'], 'P': R['P'], 'you': 0 if R['kind'] == 'two' else side(R, k), 'vox': R['vox'], 'board': R['g'].board(), 'bi': R['g'].b, 's': R['g'].view(), 'left': max(0, R['due'] - time.time()), 'limit': LIMIT}
 def tell(R, m):
     for k in {x for x in R['who'] if x}: put(k, m)
 def play(R, E):
@@ -100,6 +100,9 @@ def do(k, j):
         u['tt'] = now; x = str(j.get('k'))
         if x not in ('t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6'): raise ValueError('bad input')
         p = R['g'].turn if R['kind'] == 'two' else side(R, k); tell(R, {'t': 'ev', 'E': [{'e': 'say', 'p': p, 'k': x, 'i': 0}], 'live': 1})
+    elif R and a == 'vox' and R['kind'] == 'net':      # the headset button; speech passes only while both are on
+        i = side(R, k); v = bool(j.get('on')); old, R['vox'][i] = R['vox'][i], v; u['vq'] = []
+        if v != old: put(R['who'][1 - i], {'t': 'vox', 'on': v})
     elif R and a == 'again' and R['over']:
         if R['kind'] != 'net': start(k, None, R['kind'])
         else:
@@ -184,6 +187,19 @@ class H(BaseHTTPRequestHandler):
             if FILES.get(f, (0,))[0] != t: b = open(f, 'rb').read(); FILES[f] = (t, gzip.compress(b, 9) if txt else b)
             self.out(200, FILES[f][1], TYPES[e], 'no-cache' if txt else 'public, max-age=86400', txt)
         except (FileNotFoundError, IsADirectoryError): self.out(404, b'{}')
+    def speech(self, p, raw):         # vs: my packets for the other one, vr: wait for theirs.  Kept in memory for a moment only
+        with CV: k = T.get(dig(self.headers.get('X-T', ''))); u = U.get(k); R = ROOMS.get(u['room']) if u and u['room'] else None; i = side(R, k) if R and R['kind'] == 'net' else None
+        if i is None: return 409, b''
+        if p == 'vs':
+            if not raw or len(raw) % PK or len(raw) > 6 * PK: return 400, b''
+            now = time.time(); q = u.setdefault('vr8', []); q[:] = [x for x in q if x[0] > now - 5]; q.append((now, len(raw)))
+            if sum(x[1] for x in q) > 45 * PK: return 429, b''
+            if all(R['vox']):
+                o = U.get(R['who'][1 - i])
+                with VC: Z = o.setdefault('vq', []); Z += [raw[x:x + PK] for x in range(0, len(raw), PK)]; del Z[:-8]; VC.notify_all()
+            return 200, b''
+        with VC: VC.wait_for(lambda: u.get('vq'), timeout=15); b = b''.join(u.get('vq') or []); u['vq'] = []
+        return 200, b
     def answer(self, p, j):
         if p == 'hello': return 200, hello(j)
         k = T.get(dig(str(j.get('token') or '')))
@@ -197,9 +213,13 @@ class H(BaseHTTPRequestHandler):
         return 200, {'seq': u['seq'], 'm': m}
     def do_POST(self):
         try:
-            n = int(self.headers.get('Content-Length', 0)); raw = self.rfile.read(min(n, 4000))
+            n = int(self.headers.get('Content-Length', 0)); p = self.path.rsplit('/', 1)[-1]
+            if p in ('vs', 'vr'):
+                if n > 6 * PK: self.close_connection = True; return self.out(413, b'')
+                c, b = self.speech(p, self.rfile.read(n)); return self.out(c, b, 'application/octet-stream')
+            raw = self.rfile.read(min(n, 4000))
             if n > 4000: self.close_connection = True; raise ValueError('bad input')
-            j = json.loads(raw); p = self.path.rsplit('/', 1)[-1]
+            j = json.loads(raw)
             if not isinstance(j, dict): raise ValueError('bad input')
             with CV: code, r = self.answer(p, j)
             return self.out(code, json.dumps(r).encode())
